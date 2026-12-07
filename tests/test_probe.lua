@@ -38,11 +38,12 @@ local rows = {
     { id = 400, count = 1, buyout = 500, link = link(400, { 99 }) },               -- a non-gear bonus ID
 }
 local CLASS = { [100] = 2, [200] = 4, [300] = 7, [400] = 7 }
-local replicates, live = 0, true
+local replicates, live, cleared = 0, true, false
 rawset(_G, "C_AuctionHouse", {
     ReplicateItems = function() replicates = replicates + 1 end,
     GetNumReplicateItems = function() return live and #rows or 0 end,
     GetReplicateItemInfo = function(i)
+        if cleared then return end   -- the rows gone with the window (run #935)
         local r = rows[i + 1]
         if not r then return end
         return "Thing", 134, r.count, 2, true, 1, 0, 0, 0, r.buyout, 0, false, nil, "Someone", "Someone Else", 0,
@@ -189,9 +190,13 @@ reload()
 eq(d:Result(21).status, "done", "the empty load is measured")
 check(#GlassHouseProbeDB.mem >= 6, "every memory reading is saved")
 
--- The market procedure: the mark at ..77s 77c is found.
+-- The market procedure: every auction at ..77s 77c is saved, past 50 (run #661:
+-- real auctions at that price filled a cap of 50 before the posted ones).
 live = true
+local base = #rows
+for i = 1, 60 do rows[base + i] = { id = 5000 + i, count = 1, buyout = 7777, link = link(5000 + i) } end
 d:Start(T.Probe, "market")
+check(GlassHouseProbeDB.market.watcher:find("PvE Horde", 1, true), "the watcher is saved")
 d:Press("Next")
 WoW.fire("AUCTION_HOUSE_SHOW")
 d:Press("Scan")
@@ -199,11 +204,29 @@ WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 d:Advance(1)
 ticks()
 d:Advance(1)
-check(tostring(d:Result(7).checkDetail or d:Result(7).detail):find("item 200 at 1g 77s 77c (owner str12)", 1, true),
-    "the marked auction is found, its owner as a shape")
-eq(#T.scan().marks, 1, "  only that one")
-d:Press("Yes")
-eq(d:Record().status, "done", "the market procedure ends")
+local marks = GlassHouseProbeDB.market.marks
+eq(#marks, 61, "every marked auction is saved, uncapped")
+eq(marks[1], "200:17777", "  as itemID:buyout, the posted one too")
+check(tostring(d:Result(7).checkDetail):find("61 auctions at ..77s 77c in 68 rows, all saved", 1, true), "  and counted")
+-- A retry (Back twice, Run) starts from nothing, and the first list isn't touched (Codex on #11).
+local first = GlassHouseProbeDB.market.marks
+d:Press("Back"); d:Press("Back")
+eq(d:At(), 6, "back on the read step")
+d:Press("Run")
+eq(GlassHouseProbeDB.market.complete, false, "a retried read starts unsaved")
+eq(GlassHouseProbeDB.market.marks, nil, "  with no list")
+ticks()
+d:Advance(1)
+eq(#GlassHouseProbeDB.market.marks, 61, "  a retry that completes saves its own list, not the first's doubled")
+eq(#first, 61, "  and the first read's list isn't appended to")
+d:Press("Back"); d:Press("Back"); d:Press("Run")
+d:Press("Done")
+eq(d:Result(7).check, "FAIL", "  Done early on the retry fails, the first read's flag doesn't pass it")
+ticks()
+eq(GlassHouseProbeDB.market.complete, false, "  and the retry, stopped, never saves")
+d:Press("Finish")
+eq(d:Record().status, "done", "the market procedure ends, with no question")
+for i = base + 1, base + 60 do rows[i] = nil end
 
 -- A persistence check that bites: an entry changed, or one lost.
 GlassHouseProbeDB.prices = { [T.SENTINEL_KEY] = T.BOUNDARY.mid, [300] = 1 }
@@ -233,6 +256,55 @@ eq(d:Result(7).check, "FAIL", "a market read cut short fails its check")
 check(tostring(d:Result(7).checkDetail):find("inconclusive", 1, true), "  as inconclusive")
 eq(GlassHouseProbeDB.result.interrupted.pass, "read", "  recorded")
 eq(T.scan().rows, 0, "the pass stopped at the close")
+eq(GlassHouseProbeDB.market.complete, false, "  and nothing is saved (Codex on #11)")
+eq(GlassHouseProbeDB.market.marks, nil, "  no partial list")
+-- Then a retry of the read (Back twice, Run) with the rows gone: refused, never an
+-- empty list saved as complete (Codex on #11).
+cleared = true
+d:Press("Back"); d:Press("Back")
+eq(d:At(), 6, "back on the read step after the close")
+d:Press("Run")
+ticks()
+d:Advance(1)
+eq(d:Result(7).check, "FAIL", "a retry after the close fails its check")
+eq(GlassHouseProbeDB.market.complete, false, "  and saves nothing")
+eq(GlassHouseProbeDB.market.marks, nil, "  no empty list")
+check(tostring(d:Result(6).detail):find("Go Back to the Scan step", 1, true), "  it says a new Scan is needed")
+-- A new Scan with no answer (throttled, run #937), then Done: still refused (Codex on #11).
+while d:At() > 4 do d:Press("Back") end
+d:Press("Scan")
+d:Press("Done")
+ticks()
+d:Advance(1)
+eq(GlassHouseProbeDB.market.complete, false, "an unanswered Scan, then Done: nothing saved")
+check(tostring(d:Result(6).detail):find("no answer with rows", 1, true), "  it says the Scan got no answer")
+cleared = false
+-- A new Scan brings the rows back, and its read saves.
+while d:At() > 4 do d:Press("Back") end
+d:Press("Scan")
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+d:Advance(1)
+ticks()
+d:Advance(1)
+eq(d:Result(7).check, "PASS", "after a new Scan, the read goes through")
+eq(GlassHouseProbeDB.market.complete, true, "  and saves its list")
+d:Press("Stop")
+
+-- Done pressed while the read is still going: inconclusive, nothing saved (Codex on #11).
+d:Start(T.Probe, "market")
+d:Press("Next")
+WoW.fire("AUCTION_HOUSE_SHOW")
+d:Press("Scan")
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+d:Advance(1)
+eq(d:At(), 7, "the read is under way")
+d:Press("Done")
+eq(d:Result(7).check, "FAIL", "Done before the read ends fails the check")
+check(tostring(d:Result(7).checkDetail):find("inconclusive: the read stopped at row", 1, true), "  as inconclusive")
+eq(GlassHouseProbeDB.market.marks, nil, "  with no partial list saved")
+ticks()
+eq(GlassHouseProbeDB.market.complete, false, "  the read stopped when the step was left: it never saves later")
+eq(GlassHouseProbeDB.market.marks, nil, "  nor writes a list")
 d:Press("Stop")
 
 -- The whisper procedure: the test word arrives, with its server field.

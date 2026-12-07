@@ -226,7 +226,9 @@ local function replicate()
     S.callT = debugprofilestop()
     S.callAt = GetTime()
     S.heldBefore = heldRows()
-    S.phase = "waiting"
+    -- Stale until an answer with rows comes: a throttled call may get none (run #937),
+    -- and the rows held before it may be gone with a closed window (Codex on #11).
+    S.phase, S.stale = "waiting", "unanswered"
     local line, throttled = lastScans()
     local ok, err = pcall(A.ReplicateItems)
     if not ok then S.phase = "failed"; error(err, 0) end
@@ -277,7 +279,7 @@ local function onReplicate()
         if n < S.nMin then S.nMin = n end
         if n > S.nMax then S.nMax = n end
     end
-    if S.phase == "answered" and n > 0 then S.phase = "ready" end
+    if S.phase == "answered" and n > 0 then S.phase, S.stale = "ready", nil end
     if S.events <= 3 or S.events % 10000 == 0 or S.events == S.rowsEvent then
         say(string.format("SCAN REPLICATE_ITEM_LIST_UPDATE #%d after %s ms: %d rows%s", S.events,
             ms and string.format("%.0f", ms) or "?", n, ours and " (the first after our call)" or ""))
@@ -316,9 +318,8 @@ local function readRow(A, i)
     end
     if not priced then S.noBuyout = S.noBuyout + 1; return end
     local unit = math.ceil(buyout / count)
-    if count == 1 and buyout % 10000 == MARK_COPPER and #S.marks < 50 then
-        S.marks[#S.marks + 1] = { itemID = itemID, buyout = buyout, ownerShape = Probe.Shape(plain(ownerFull) or plain(owner)) }
-    end
+    -- Every one, uncapped (run #661: real auctions at ..77s 77c filled a cap of 50).
+    if count == 1 and buyout % 10000 == MARK_COPPER then S.marks[#S.marks + 1] = itemID .. ":" .. buyout end
     if S.mode ~= "scan" then return end
     local old = S.min[itemID]
     if not old or unit < old then S.min[itemID] = unit end
@@ -488,6 +489,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         ah.open = true
     elseif event == "AUCTION_HOUSE_CLOSED" then
         ah.open = false
+        S.stale = true   -- the rows are gone: only a new Scan brings them back (Codex on #11)
         -- Measured (run #935): the rows go with the window. A pass cut short is
         -- stopped and marked, never taken as complete (Codex on #9).
         if S.phase == "read" or S.phase == "audit" then
@@ -708,47 +710,76 @@ Probe:Steps("scan", {
 })
 
 -- The market test (F1): an auction posted by another character, found here?
+-- Every auction of quantity 1 at ..77s 77c, as "itemID:buyout", saved whole in
+-- DB.market.marks; Glass House's session looks the posted items up there. Saved only
+-- when the read has gone through every row: a partial list could pass a missing
+-- auction off as another market's (Codex on #11).
+local function saveMarks()
+    DB.market.marks, DB.market.rows, DB.market.complete = S.marks, S.n, true
+end
+
 local function marksLine()
-    local parts = {}
-    for _, m in ipairs(S.marks) do
-        parts[#parts + 1] = string.format("item %d at %dg %ds %dc (owner %s)", m.itemID, math.floor(m.buyout / 10000),
-            math.floor(m.buyout / 100) % 100, m.buyout % 100, m.ownerShape)
-    end
-    return #S.marks .. " auctions at ..77s 77c: " .. table.concat(parts, "; ")
+    return string.format("%d auctions at ..77s 77c in %d rows", #S.marks, S.n or 0)
 end
 
 Probe:Steps("market", {
     title = "#1: does this auction house show another server's or faction's auction?",
-    rev = 3,
+    rev = 7,
     { text = "This character watches. Note who it is.\nThis needs a fresh full scan, and a full scan is throttled: "
         .. "the Scan step must come 15 minutes after the last one (Auctionator's too, so leave its autoscan off).",
         auto = true, run = function()
             newScan("market")
             local w = whoAmI()
+            DB.market = { at = time(), watcher = whoLine(w), complete = false }
             say("MARKET watcher " .. whoLine(w))
             local line = lastScans()
             say("MARKET " .. line)
             return whoLine(w), line
         end },
-    { text = "On your OTHER character (your other PvE server, or the other faction): post ONE auction, quantity 1, "
-        .. "with a buyout ending in 77 silver 77 copper (for example 1g 77s 77c).\n"
-        .. "Type in the Note: that character (server, faction), the item and the price. Then come back here and press Next." },
+    { text = "From each of your other characters (the other realm, the other faction), post ONE auction, quantity 1, "
+        .. "ending in 77 silver 77 copper. Each character a DIFFERENT item at a DIFFERENT gold amount (1g 77s 77c, "
+        .. "2g 77s 77c, ...): the scan shows no owner, so the item and price together are all that tell them apart. "
+        .. "Auctions still listed count.\n"
+        .. "In the Note, one line per character: name, realm, faction, item, full price. Then come back here and press Next." },
     { text = "On this character, open the auction house.", event = "AUCTION_HOUSE_SHOW" },
     { text = "Press Scan (15 minutes after the last full scan).", button = "Scan", run = replicate },
     { text = "Waiting for the server's answer. Rows held from an earlier scan don't count here: they predate your "
         .. "auction. No answer in 3 minutes means throttled: Stop, wait, and start again.", timeout = 180,
         wait = waitFor("ready", "waiting") },
     { text = "Looking for auctions at ..77s 77c.", auto = true, run = function()
-            pass("read", readRow, function() say("MARKET " .. marksLine()) end)
+            -- Each read (a retry through Back and Run included) starts from nothing: a fresh
+            -- list, and nothing saved until it completes (Codex on #11).
+            S.marks = {}
+            DB.market.marks, DB.market.rows, DB.market.complete = nil, nil, false
+            -- A retry after the auction house closed would walk rows that are gone and
+            -- save an empty list as complete: it needs a new Scan (Codex on #11).
+            if S.stale then
+                S.interrupted, S.phase = "read", "interrupted"
+                return S.stale == "unanswered" and "no answer with rows to the Scan. Go Back to the Scan step"
+                    or "no rows: the auction house closed since the scan. Go Back to the Scan step"
+            end
+            S.interrupted = nil
+            pass("read", readRow, function() saveMarks(); say("MARKET " .. marksLine() .. ", all saved") end)
             return "reading"
         end },
     { text = "Reading... Keep the auction house open: a read cut short proves nothing.", timeout = 600,
         wait = waitFor("read done", "reading"),
         check = function()
-            if S.interrupted then return false, "inconclusive: the auction house closed during the read; " .. marksLine() end
-            return true, marksLine()
+            if S.interrupted then return false, "inconclusive: the auction house closed during the read, nothing saved" end
+            if not DB.market.complete then
+                return false, string.format("inconclusive: the read stopped at row %s of %s, nothing saved",
+                    tostring(S.read and S.read.i), tostring(S.n))
+            end
+            return true, marksLine() .. ", all saved"
+        end,
+        -- Left before the read ended (Done, Back, Stop): the read stops there, so it can't
+        -- save after the check has said "nothing saved" (Codex on #11).
+        leave = function()
+            if S.phase == "read" then stopReading(); S.phase = "read left" end
         end },
-    { text = "Is your auction in the list (the step above, or /fp)?", ask = true },
+    { text = "If the step above passed, every auction at ..77s 77c is saved, and Glass House's session looks your "
+        .. "items up there after a /reload. If it failed, nothing was saved: run the procedure again. "
+        .. "Nothing to answer here." },
 })
 
 -- The whisper test (F1): from another ruleset or faction, does it arrive?
