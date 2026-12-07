@@ -62,14 +62,69 @@ timing lines were lost. The next version saves each result in `GlassHouseProbeDB
 - `Auctionator.SavedState` wasn't readable ("Auctionator never"), so the probe's own saved time
   is the only reliable one.
 
+### Scan, run #939-#940 (2026-12-07, PvE Horde, server field 6933): the complete run
+
+Every step's numbers are in `GlassHouseProbeDB.result` and `.mem`; the record is
+`fp-record.ps1 GlassHouseProbe/scan`.
+
+**The scan**
+- **The throttle counts from the last answered scan.** This call came 11.3 minutes after run #937's
+  unanswered one and about 23 minutes after run #935's answered scan, and it was answered. So an
+  unanswered call doesn't restart it, and it lasts between 12 and 23 minutes (run #937 was
+  unanswered 12 minutes after an answered scan). Glass House keeps Auctionator's 15 minutes.
+- **The answer:** one `REPLICATE_ITEM_LIST_UPDATE` 22.9 s after the call, already carrying every row
+  (341 057). Then 164 636 more events over the next 133 s, the count unchanged. Read at the first,
+  unregister.
+- **The AH's throttle events** (`AUCTION_HOUSE_THROTTLED_MESSAGE_SENT`, `..._RESPONSE_RECEIVED`,
+  `..._SYSTEM_READY`) fire when the auction house opens, not for `ReplicateItems`.
+- **No owner:** positions 12-15 of `GetReplicateItemInfo` (bidder, owner, owner's full name) are nil
+  on every row. The market test finds its auction by price, which it does.
+
+**Reading**
+- **341 057 rows in 2 290 frames:** 5 134 ms of work, **66 rows/ms**, 39.4 s wall at 2 ms a frame;
+  frame p95 2.51 ms, max 7.50 ms (one frame). The auction house must stay open about 23 s + 40 s;
+  Glass House says so on its progress bar.
+- **Rows without all their info have valid prices.** 98 830 rows (29 %) came without all their info,
+  and 98 818 of them had a count and buyout. 66 626 were still incomplete after the events stopped.
+  Of 2 000 sampled, none changed count or buyout, nor became another item, once complete. The base
+  price uses every row.
+- **Their links are missing:** 64 517 of the 146 660 weapon and armor rows (44 %) had no link at
+  reading. Their suffix is unknown, so they count toward the base key only. Whether a re-read after
+  the events gets more links is for M2 (bounded, on the rows already listed).
+- **Exactly one bonus ID or none:** 0 ids on 44 803 gear rows, 1 id on 37 340, never 2 or more;
+  only weapons and armor carry one (0 rows of another class, over every row). 85 distinct bonus IDs,
+  12688-13178: the suffixes are 12718-12761 and 12905-12920 (1 to 1 711 rows each), the rest a few
+  rows each. Their links also carry a modifier (`1:28:<n>`) that isn't a bonus ID.
+- **Keys:** 7 230 base + 17 948 suffix = 25 178. 0 over 37 bits.
+
+**Memory** (probe KB held after a full collection; the client's whole Lua heap was 510-530 MB)
+- Before the scan: 623 KB. The packed table alone, once the scan's leftovers were released:
+  **2 453 KB, so 1.83 MB for 25 178 prices**, and 2 449 KB loaded after the restart (run #937: 1.79 MB
+  for 25 290).
+- With the scan staged: 6 452 KB, 5.8 MB over the baseline. That includes the probe's own lists
+  (98 830 incomplete-row indexes, a 2 000-row sample, the class cache), which Glass House doesn't
+  keep.
+- **Garbage:** the read pass left 25.7 MB to collect (32 174 KB as is, 6 452 held), mostly link
+  strings. The probe's audit, which reads every row's link, left 141 MB. Glass House reads links for
+  weapons and armor only, once a scan.
+
+**Saved and loaded**
+- **Across a full exit and relaunch: exact.** 2^53−1, a packed price, a sentinel inside the prices
+  table, a sampled entry and the count (25 178 entries for 25 178 saved), all read back by a fresh
+  client.
+- **Load time after the relaunch: 24.8 ms with the 25 178 prices.** Empty, after `/reload`s: 12.2
+  and 13.1 ms (the probe's file holds a 4 000-line log). So the prices add about 12 ms to a load.
+
+**What this changes in the plan**
+- The suffix key needs no code table: `itemID + 2^20 * bonusID` (bonus IDs < 2^14, itemIDs < 2^20).
+  A link with two or more bonus IDs (never seen) counts toward the base key only.
+- Every row's price counts toward its base key, complete or not. A suffix key needs the row's link.
+
 ## Still open
 
 | Question | Measured by | Gates |
 |---|---|---|
-| Scan rows, time, cooldown, frame budget | `scan` | M2 (the scan) |
-| Which classes carry bonus IDs | `scan` | M2 (link reads) |
-| Client memory: packed table, staging, load | `scan` | M2 (the saved shape) |
-| 2^53−1 across a save | `scan` | M2 (packing) |
+| Links re-read after the events stop | M2's scan (its own count) | suffix prices for 44 % of gear rows |
 | Market across server fields | `market` from the other PvE server | every shared feature (M3-M5) |
 | Market across factions | `market` from the other faction | the partition id (faction in or out) |
 | Whisper across rulesets / factions | `whisper` | M4 whisper replies |
