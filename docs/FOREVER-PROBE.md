@@ -22,7 +22,29 @@ own character).
 
 ## Results
 
-Not run yet.
+### Scan, run #935 (2026-12-07, build 71309, PvE Horde, server field 6933)
+
+The first version of the procedure. Its per-event log flooded the 4000-line log, so the read pass's
+timing lines were lost. The next version saves each result in `GlassHouseProbeDB.result`.
+
+- **One `ReplicateItems` answers with 341 346 rows**, then `REPLICATE_ITEM_LIST_UPDATE` keeps firing:
+  176 793 events in all, the last about 170 s after the call, the row count unchanged throughout.
+  Glass House takes the first one and unregisters (Auctionator does the same).
+- **The read pass at 2 ms a frame:** frame p95 2.62 ms, max 3.65 ms, the clock read every 32 rows.
+- **Keys:** 7 218 base + 18 072 suffix = 25 290 (Auctionator's day had 33 198). 0 over 37 bits.
+- **Only weapons and armor carry bonus IDs:** 0 rows of another class with any, over every row's
+  link. Reading links for classes 2 and 4 only stands.
+- **Rows without all their info:** 99 502 of 341 346 (29 %) at reading; 75 272 still incomplete
+  after asking for their items and 2 s.
+- **The throttle:** a second call about 3 minutes after the first got no answer in 60 s.
+- **The auction house closed:** `GetNumReplicateItems()` is 0 at once. The rows go with the
+  window, so the read must finish while it is open (acquisition cancelled on close, as planned).
+- **SavedVariables:** 25 290 packed prices take 609 KB of the file (about 24 bytes each), integers
+  written digit-exact: 2^53−1 as `9007199254740991`, a packed price as `6472691358699745`.
+- **Memory:** the whole Lua heap was 500-530 MB held (the owner's full UI). The probe's figures
+  (8.7 MB held with the scan staged, 11.9 MB with the packed table "alone") are not the table's
+  cost: they include a list of every event's time and other scan leftovers. Re-measured by the
+  next version, which releases those first.
 
 ## Still open
 

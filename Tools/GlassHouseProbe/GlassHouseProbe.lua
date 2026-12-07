@@ -182,8 +182,8 @@ end
 
 local function newScan(mode)
     S = {
-        mode = mode, phase = "idle", events = 0, eventTimes = {},
-        rows = 0, i = 0, frameMs = {}, min = {},
+        mode = mode, phase = "idle", events = 0,
+        rows = 0, i = 0, frameMs = {}, min = {}, notAllSample = {},
         noItem = 0, noBuyout = 0, notAll = {}, owners = 0, byClass = {},
         linkRows = 0, linkNil = 0, suffixRows = 0, bonusLists = {}, bonusCount = {}, bonusIDs = {},
         samples = {}, codes = {}, nextCode = 0, marks = {},
@@ -243,17 +243,32 @@ local function waitAnswer()
     return false, string.format("%d s, no answer yet (%d rows held)", waited, S.heldBefore or 0)
 end
 
+-- Measured (run #935): one ReplicateItems is followed by ~177 000 of these over
+-- ~170 s, not one. So they are counted, the first three and every 10 000th
+-- logged, and the results kept in DB.result (the log keeps only 4000 lines).
 local function onReplicate()
     local ms = S.callT and (debugprofilestop() - S.callT) or nil
     S.events = S.events + 1
-    S.eventTimes[#S.eventTimes + 1] = ms
-    local A = AH()
-    local n = A and A.GetNumReplicateItems and num(A.GetNumReplicateItems())
-    S.n = n
+    S.lastEventAt, S.lastEventMs = GetTime(), ms
     local ours = S.phase == "waiting"
-    if ours then S.phase = "ready" end
-    say(string.format("SCAN REPLICATE_ITEM_LIST_UPDATE #%d after %s ms: %s rows%s", S.events,
-        ms and string.format("%.0f", ms) or "?", tostring(n), ours and "" or " (not after our call: another addon's?)"))
+    if ours then
+        S.phase = "ready"
+        local A = AH()
+        S.n = A and A.GetNumReplicateItems and num(A.GetNumReplicateItems())
+        S.firstMs = ms
+        if DB and DB.result then DB.result.firstEventMs, DB.result.rows = ms, S.n end
+    end
+    if S.events <= 3 or S.events % 10000 == 0 then
+        say(string.format("SCAN REPLICATE_ITEM_LIST_UPDATE #%d after %s ms%s", S.events,
+            ms and string.format("%.0f", ms) or "?", ours and (": " .. tostring(S.n) .. " rows") or ""))
+    end
+end
+
+-- Saved results: one table per run, written as each phase ends.
+local function result(fields)
+    if not DB then return end
+    DB.result = DB.result or {}
+    for k, v in pairs(fields) do DB.result[k] = v end
 end
 
 -- The return shapes of GetReplicateItemInfo for the first rows (positions and
@@ -277,8 +292,16 @@ local function readRow(A, i)
     itemID, count, buyout = num(itemID), num(count), num(buyout)
     if plain(owner) or plain(ownerFull) then S.owners = S.owners + 1 end
     if not itemID then S.noItem = S.noItem + 1; return end
-    if hasAll == false then S.notAll[#S.notAll + 1] = i end
-    if not count or count <= 0 or not buyout or buyout <= 0 then S.noBuyout = S.noBuyout + 1; return end
+    local priced = count and count > 0 and buyout and buyout > 0
+    if hasAll == false then
+        S.notAll[#S.notAll + 1] = i
+        if priced then
+            S.notAllPriced = (S.notAllPriced or 0) + 1
+            -- A sample, to see whether the price changes once the row is complete.
+            if #S.notAllSample < 2000 then S.notAllSample[#S.notAllSample + 1] = { i, count, buyout, itemID } end
+        end
+    end
+    if not priced then S.noBuyout = S.noBuyout + 1; return end
     local unit = math.ceil(buyout / count)
     if count == 1 and buyout % 10000 == MARK_COPPER and #S.marks < 50 then
         S.marks[#S.marks + 1] = { itemID = itemID, buyout = buyout, ownerShape = Probe.Shape(plain(ownerFull) or plain(owner)) }
@@ -360,9 +383,13 @@ local function pass(name, rowFn, onDone)
             P.workMs, P.frames, P.wallS = work, #P.frameMs, GetTime() - P.t0
             P.p95, P.max = percentile(P.frameMs, 0.95), percentile(P.frameMs, 1)
             S.phase = name .. " done"
+            P.rowsPerMs = n / math.max(work, 0.001)
             say(string.format("SCAN %s: %d rows in %d frames, %.0f ms of work (%.1f rows/ms), %.1f s wall; "
-                .. "frame p95 %.2f ms, max %.2f ms", name, n, P.frames, work, n / math.max(work, 0.001), P.wallS,
+                .. "frame p95 %.2f ms, max %.2f ms", name, n, P.frames, work, P.rowsPerMs, P.wallS,
                 P.p95 or -1, P.max or -1))
+            result({ [name] = { rows = n, frames = P.frames, workMs = work, rowsPerMs = P.rowsPerMs, wallS = P.wallS,
+                p95 = P.p95, max = P.max, eventsSoFar = S.events } })
+            P.frameMs = nil
             if onDone then onDone() end
         end
     end)
@@ -381,36 +408,54 @@ local function readDone()
     say(string.format("SCAN keys: %d base, %d suffix; weapon/armor rows %d (link nil %d, with bonus IDs %d); "
         .. "classes %s; bonus counts %s", base, suffix, S.linkRows, S.linkNil, S.suffixRows, table.concat(cls, " "),
         table.concat(bc, ", ")))
+    local distinct = 0
+    for _ in pairs(S.codes) do distinct = distinct + 1 end
+    result({ counts = { rows = S.rows, noItem = S.noItem, noBuyout = S.noBuyout, notAll = #S.notAll,
+        notAllPriced = S.notAllPriced or 0, owners = S.owners, baseKeys = base, suffixKeys = suffix,
+        gearRows = S.linkRows, linkNil = S.linkNil, suffixRows = S.suffixRows, bonusLists = distinct,
+        classes = table.concat(cls, " "), bonusCounts = table.concat(bc, ", ") } })
 end
 
--- Rows that came without all their info: ask for their items, read them again.
-local function retryNotAll(onDone)
-    local CI = global("C_Item")
-    local req = type(CI) == "table" and CI.RequestLoadItemDataByID
-    local asked = {}
-    for _, i in ipairs(S.notAll) do
-        local itemID = num(select(17, AH().GetReplicateItemInfo(i)))
-        if itemID and not asked[itemID] and type(req) == "function" then
-            asked[itemID] = true
-            pcall(req, itemID)
-        end
+-- After the event storm: the rows that came without all their info, counted
+-- again, and the sampled ones' count and buyout compared with what was read.
+local QUIET_S, STORM_CAP_S = 5, 300
+local function stormOver()
+    if S.phase == "storm done" then return true end
+    local quiet = GetTime() - (S.lastEventAt or 0)
+    local since = GetTime() - (S.callAt or GetTime())
+    if quiet >= QUIET_S or since >= STORM_CAP_S then
+        S.phase = "storm done"
+        result({ storm = { events = S.events, lastEventMs = S.lastEventMs, endedQuiet = quiet >= QUIET_S } })
+        say(string.format("SCAN events: %d in all, the last %s ms after the call%s", S.events,
+            S.lastEventMs and string.format("%.0f", S.lastEventMs) or "?", quiet >= QUIET_S and "" or " (still coming)"))
+        return true, string.format("%d events, the last after %.0f s", S.events, (S.lastEventMs or 0) / 1000)
     end
-    S.phase = "retry"
-    C_Timer.After(2, function()
-        local still = 0
-        for _, i in ipairs(S.notAll) do
-            if select(18, AH().GetReplicateItemInfo(i)) == false then still = still + 1 end
-        end
-        S.retryStill = still
-        S.phase = "retry done"
-        say(string.format("SCAN not-all-info rows: %d, still %d after asking for their items and 2 s", #S.notAll, still))
-        if onDone then onDone() end
-    end)
+    return false, string.format("%d events so far, %.0f s since the call", S.events, since)
 end
 
--- The packed table docs/PLAN.md chose, built from the staged minima, measured
--- with and without the staging beside it.
+local function recount()
+    local A, still, changed, gone = AH(), 0, 0, 0
+    for _, i in ipairs(S.notAll) do
+        if select(18, A.GetReplicateItemInfo(i)) == false then still = still + 1 end
+    end
+    for _, r in ipairs(S.notAllSample) do
+        local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = A.GetReplicateItemInfo(r[1])
+        if num(itemID) ~= r[4] then gone = gone + 1
+        elseif num(count) ~= r[2] or num(buyout) ~= r[3] then changed = changed + 1 end
+    end
+    result({ recount = { notAll = #S.notAll, still = still, sampled = #S.notAllSample, priceChanged = changed,
+        rowMoved = gone } })
+    local line = string.format("not all info: %d at reading, %d still after the events; of %d sampled with a price, "
+        .. "%d changed count or buyout, %d rows now another item", #S.notAll, still, #S.notAllSample, changed, gone)
+    say("SCAN " .. line)
+    return line
+end
+
+-- The packed table docs/PLAN.md chose, built from the staged minima: measured
+-- as the difference it makes beside the staging, then alone, once everything
+-- else the scan kept is released (compare with "before the scan").
 local function buildPacked()
+    memPair("before packing")
     local packed, n, over = {}, 0, 0
     for k, unit in pairs(S.min) do
         local v = pack(unit, 1)
@@ -418,9 +463,10 @@ local function buildPacked()
     end
     S.packed, S.packedKeys, S.overflow = packed, n, over
     local _, withStaging = memPair("packed table + staging (" .. n .. " keys)")
-    S.min = {}
+    S.min, S.notAll, S.notAllSample, S.codes, S.bonusIDs, S.samples, S.read, S.audit = {}, {}, {}, {}, {}, {}, nil, nil
+    classOf = {}
     local _, alone = memPair("packed table alone")
-    S.memPacked = { withStaging = withStaging.kb, alone = alone.kb }
+    result({ packed = { keys = n, over = over, withStaging = withStaging.kb, alone = alone.kb } })
     return n, over, withStaging.kb, alone.kb
 end
 
@@ -514,13 +560,23 @@ end
 
 Probe:Steps("scan", {
     title = "#1: the full scan and its memory",
-    rev = 2,
+    rev = 3,
     { text = "Stand next to an auctioneer, with the auction house closed. This measures Glass House's scan: "
         .. "the rows, the time, the links, and the memory (the game may hitch at each reading).\n"
         .. "A full scan is throttled: best 15 minutes after the last one (Auctionator's too).",
         auto = true, run = function()
             newScan("scan")
-            DB.mem = {}
+            DB.mem, DB.result = {}, { at = time() }
+            -- Prices saved by an earlier run are loaded now: measured, then dropped
+            -- so the baseline below is empty.
+            if DB.prices then
+                local n = DB.pricesKeys or 0
+                local _, held = memPair("at the start, " .. n .. " saved prices loaded")
+                DB.prices, DB.pricesKeys = nil, nil
+                local _, empty = memPair("those prices dropped")
+                result({ loaded = { keys = n, load = DB.loadsLog and DB.loadsLog[#DB.loadsLog],
+                    heldKB = held.kb, emptyKB = empty.kb } })
+            end
             local w = whoAmI()
             say("WHO " .. whoLine(w))
             local line = lastScans()
@@ -565,6 +621,8 @@ Probe:Steps("scan", {
                     tostring(S.auditNil or 0))
                 say("SCAN distinct bonus IDs (" .. #ids .. "): " .. table.concat(ids, " ", 1, math.min(#ids, 120)))
                 for _, s in ipairs(S.samples) do say("SCAN link " .. s) end
+                result({ audit = { byClass = table.concat(parts, " "), linkNil = S.auditNil or 0, distinctIDs = #ids,
+                    ids = table.concat(ids, " ", 1, math.min(#ids, 200)), samples = S.samples } })
             end)
             return "checking"
         end },
@@ -574,26 +632,13 @@ Probe:Steps("scan", {
             for tag, n in pairs(S.auditBonus or {}) do if tag ~= "gear" then other = other + n end end
             return other == 0, other .. " non-gear rows with bonus IDs"
         end },
-    { text = "Asking for the items of rows that came without all their info, then reading them again (2 s).",
-        auto = true, run = function() retryNotAll(); return #S.notAll .. " rows" end },
-    { text = "Waiting 2 s...", timeout = 30, wait = waitFor("retry done", "retrying"),
-        check = function() return true, string.format("%d rows, %s still incomplete", #S.notAll, tostring(S.retryStill)) end },
+    { text = "Waiting for the scan's events to stop (5 s without one; 5 minutes at most). Keep the auction house open.",
+        timeout = STORM_CAP_S + 60, wait = stormOver },
+    { text = "Counting again the rows that came without all their info.", auto = true, run = recount },
     { text = "Building the packed price table (one number per item) and reading memory.", auto = true, run = function()
             local n, over, withS, alone = buildPacked()
             return string.format("%d keys (%d over 37 bits); %s with staging, %s alone", n, over, kb(withS), kb(alone))
         end },
-    { text = "Press Scan again right away: is there a cooldown?", button = "Scan again", run = function()
-            S.phase = "waiting"
-            return replicate()
-        end },
-    { text = "Waiting up to 60 s for a second answer. No answer is a result too.", timeout = 120,
-        wait = function()
-            if S.phase == "ready" then return true, "answered" end
-            local waited = GetTime() - (S.callAt or GetTime())
-            if waited >= 60 then return true, "no answer in 60 s" end
-            return false, string.format("%d s", waited)
-        end,
-        check = function() return true, string.format("%d events in all, %s rows now", S.events, tostring(S.n)) end },
     { text = "Close the auction house.", event = "AUCTION_HOUSE_CLOSED" },
     { text = "With the auction house closed: are the rows still there?", auto = true, run = function()
             local A = AH()

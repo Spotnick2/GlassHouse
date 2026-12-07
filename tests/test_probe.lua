@@ -131,20 +131,30 @@ ticks()
 d:Advance(1)
 eq(d:Result(10).check, "FAIL", "a non-gear row with bonus IDs fails the audit")
 check(logHas("class 7=1"), "  and is named by class")
+local R = GlassHouseProbeDB.result
+eq(R.read.rows, #rows, "the read pass is saved in the result table")
+eq(R.counts.notAllPriced, 1, "  with the incomplete rows that had a price")
+eq(R.audit.byClass, "class 7=1 gear=2", "  and the audit")
+-- The event storm: more events, then quiet; the incomplete row completes with another buyout.
+eq(d:At(), 11, "waiting for the events to stop")
+for _ = 1, 3 do WoW.fire("REPLICATE_ITEM_LIST_UPDATE") end
+rows[7].notAll, rows[7].buyout = false, 650
+d:Advance(4)
+eq(d:At(), 11, "  not quiet for 5 s yet")
 d:Advance(2)
-eq(requested[1], 300, "the incomplete row's item is requested")
-eq(d:Result(12).check, "PASS", "the retry is reported")
-eq(d:At(), 14, "the packed table built, then Scan again")
+eq(R.storm.events, 4, "every event counted")
+check(not logHas("REPLICATE_ITEM_LIST_UPDATE #4"), "  but not each one logged")
+eq(R.recount.still, 0, "the recount: none still incomplete")
+eq(R.recount.priceChanged, 1, "  one sampled price changed")
 eq(S.packedKeys, 6, "every key packed")
-d:Press("Scan again")
-eq(replicates, 2, "a second ReplicateItems")
-d:Advance(61)
-check(tostring(d:Result(15).detail):find("no answer in 60 s", 1, true), "no second answer is a result")
-eq(d:Result(15).status, "done", "  not a timeout")
+eq(R.packed.keys, 6, "  saved in the result")
+eq(next(S.min), nil, "the staging is released for the alone reading")
+eq(replicates, 1, "one ReplicateItems in all")
+rows[7].notAll, rows[7].buyout = true, 600
 live = false
 WoW.fire("AUCTION_HOUSE_CLOSED")
 check(logHas("after close: 0 rows"), "the rows after the close are read")
-eq(d:At(), 19, "the prices are saved, then the /reload")
+eq(d:At(), 17, "the prices are saved, then the /reload")
 eq(GlassHouseProbeDB.pricesKeys, 6, "the packed table is in the saved table")
 eq(GlassHouseProbeDB.prices[300], 90 * 65536 + 1, "  packed with its slot")
 
@@ -157,11 +167,11 @@ local function reload()
     T = NS._test
 end
 reload()
-eq(d:Result(20).check, "PASS", "the boundary values read back")
+eq(d:Result(18).check, "PASS", "the boundary values read back")
 check(GlassHouseProbeDB.loadsLog[#GlassHouseProbeDB.loadsLog].keys == 6, "the load is recorded with its prices")
 eq(GlassHouseProbeDB.prices, nil, "the prices are forgotten for the empty run")
 reload()
-eq(d:Result(23).status, "done", "the empty load is measured")
+eq(d:Result(21).status, "done", "the empty load is measured")
 check(#GlassHouseProbeDB.mem >= 6, "every memory reading is saved")
 
 -- The market procedure: the mark at ..77s 77c is found.
@@ -203,8 +213,11 @@ eq(d:Record().status, "done", "the guild procedure ends")
 
 -- A throttled scan: no answer, so after 20 s the rows the client holds are read.
 rawset(_G, "Auctionator", { SavedState = { TimeOfLastReplicateScan = time() - 120 } })
+GlassHouseProbeDB.prices, GlassHouseProbeDB.pricesKeys = { [300] = 65537 }, 1   -- saved by an earlier run
 d:Start(T.Probe, "scan")
 check(tostring(d:Result(1).detail):find("Auctionator 2.0 min ago", 1, true), "Auctionator's last full scan is read")
+eq(GlassHouseProbeDB.result.loaded.keys, 1, "prices saved by an earlier run are measured")
+eq(GlassHouseProbeDB.prices, nil, "  then dropped for an empty baseline")
 WoW.fire("AUCTION_HOUSE_SHOW")
 d:Press("Scan")
 check(logHas("8 rows already held") and logHas("likely throttled"), "the call says rows are held, likely throttled")
