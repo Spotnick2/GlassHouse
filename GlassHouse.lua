@@ -1,12 +1,11 @@
 -- GlassHouse.lua: the bootstrap. It loads last (GlassHouse.toc).
 --
--- The design is docs/PLAN.md. This scaffold only sets up the namespace, the
--- saved table and the slash command; the scan, the prices and the shared
--- features arrive milestone by milestone.
+-- The design is docs/PLAN.md; the API for other addons is docs/API.md.
 
 local ADDON = ...
 GlassHouse = GlassHouse or {}
 local GH = GlassHouse
+local Store, Scan = GH.Store, GH.Scan
 
 GH.NAME = "Glass House"
 GH.VERSION = C_AddOns.GetAddOnMetadata(ADDON, "Version") or "?"
@@ -18,22 +17,72 @@ GH.Say = say
 
 -- GlassHouseDB is account-wide. Its shape is docs/PLAN.md "Data model"; once
 -- released it is a contract: add fields, never repurpose them.
+--   prices[partition][key]  = unitCopper * 65536 + slot
+--   batches[partition][slot] = { t, by, src, gen, n }
+--   gen[partition]          = the partition's generation
+--   lastScan                = time() of our last answered full scan
+--   settings                = { tooltip }
 local function initDB()
     if type(GlassHouseDB) ~= "table" then GlassHouseDB = {} end
-    GlassHouseDB.version = GlassHouseDB.version or 1
-    GH.db = GlassHouseDB
+    local d = GlassHouseDB
+    d.version = d.version or 1
+    d.prices = type(d.prices) == "table" and d.prices or {}
+    d.batches = type(d.batches) == "table" and d.batches or {}
+    d.gen = type(d.gen) == "table" and d.gen or {}
+    d.settings = type(d.settings) == "table" and d.settings or {}
+    if d.settings.tooltip == nil then d.settings.tooltip = true end
+    GH.db = d
 end
 
 local function help()
-    say("version " .. GH.VERSION .. ". Nothing to scan yet: this build is the scaffold.")
+    say("version " .. GH.VERSION .. ".")
+    say("/gh scan: a full scan (the auction house open; or its Full scan button).")
+    say("/gh status: the prices held and the next full scan.")
+    say("/gh price <item link or itemID>: one item's price.")
+    say("/gh tooltip: prices on tooltips on or off.")
+end
+
+local function status()
+    local p = Store.Partition()
+    if not p then return say("this character's ruleset isn't known yet.") end
+    local n, batches = Store.Count(p)
+    local newest = Store.Newest(p)
+    local wait = Scan.ReadyIn()
+    say(string.format("%s: %d prices from %d scan%s%s. Next full scan: %s.", p, n, batches, batches == 1 and "" or "s",
+        newest and (", the newest " .. GH.Ago(newest.t)) or "",
+        wait > 0 and string.format("in %d min", math.ceil(wait / 60)) or "ready"))
+    -- The addon's memory, garbage included (the plan's target: about 3 MB at rest).
+    UpdateAddOnMemoryUsage()
+    say(string.format("memory: %.1f MB.", GetAddOnMemoryUsage(ADDON) / 1024))
+end
+
+local function price(arg)
+    local item = tonumber(arg) or (arg ~= "" and arg) or nil
+    if not item then return say("/gh price <item link or itemID>") end
+    local copper, seenAt, exact, source = GH.API.GetPrice(item)
+    if not copper then return say("no price for " .. arg .. ".") end
+    say(string.format("%s: %s, seen %s%s (%s)", arg, GH.Money(copper), GH.Ago(seenAt),
+        exact and "" or ", the cheapest variant", source))
 end
 
 SLASH_GLASSHOUSE1 = "/gh"
 SLASH_GLASSHOUSE2 = "/glasshouse"
 SlashCmdList.GLASSHOUSE = function(msg)
-    msg = (msg or ""):lower():match("^%s*(.-)%s*$")
-    if msg == "version" then
+    msg = (msg or ""):match("^%s*(.-)%s*$")
+    local cmd, rest = msg:match("^(%S*)%s*(.-)$")
+    cmd = cmd:lower()
+    if cmd == "version" then
         say("version " .. GH.VERSION)
+    elseif cmd == "scan" then
+        local ok, why = Scan.Start()
+        if ok then say("full scan started: keep the auction house open.") else say("can't scan: " .. why) end
+    elseif cmd == "status" then
+        status()
+    elseif cmd == "price" then
+        price(rest)
+    elseif cmd == "tooltip" then
+        GH.db.settings.tooltip = not GH.db.settings.tooltip
+        say("prices on tooltips " .. (GH.db.settings.tooltip and "on." or "off."))
     else
         help()
     end
@@ -41,11 +90,19 @@ end
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
+frame:RegisterEvent("PLAYER_LOGIN")
+frame:RegisterEvent("PLAYER_LOGOUT")
 frame:SetScript("OnEvent", function(self, event, name)
     if event == "ADDON_LOADED" and name == ADDON then
         self:UnregisterEvent("ADDON_LOADED")
         initDB()
+    elseif event == "PLAYER_LOGIN" then
+        GH.Tooltip.Initialize()
+    elseif event == "PLAYER_LOGOUT" then
+        -- A commit still merging is finished before the SavedVariables are written.
+        Store.FinishAll()
     end
 end)
 
-GH._test = { initDB = initDB }
+GH._test = GH._test or {}
+GH._test.initDB = initDB

@@ -1,0 +1,146 @@
+-- The full scan (docs/PLAN.md "Scan"): the call, the answer, the read under a
+-- budget, the variants, the throttle, a close during the read, the timeout.
+dofile("tests/wow_stubs.lua")
+dofile("tests/harness.lua")
+
+AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+local CLOTH, SWORD, BIG = 2589, 15211, 2 ^ 20
+WoW.items[CLOTH] = { class = 7, stack = 20 }
+WoW.items[SWORD] = { class = 2, stack = 1 }
+
+local GH = loadAddon()
+local Store, Scan = GH.Store, GH.Scan
+local P = "PvE:Horde"
+local function priceOf(key) return (Store.Get(P, key)) end
+local function chatHas(text)
+    for _, line in ipairs(newChat()) do if line:find(text, 1, true) then return true end end
+    return false
+end
+
+-- The link pattern the read uses agrees with the full parser.
+for _, ids in ipairs({ {}, { 12718 }, { 12718, 12905 } }) do
+    local link = WoW.link(SWORD, ids)
+    local _, parsed = Store.ParseLink(link)
+    eq(Scan.OneBonus(link), #parsed == 1 and parsed[1] or nil, #ids .. " bonus IDs: the read and the parser agree")
+end
+eq(Scan.OneBonus(nil), nil, "no link, no bonus ID")
+
+WoW.ah.rows = {
+    { id = CLOTH, count = 20, buyout = 2000, link = WoW.link(CLOTH) },           -- 100 each
+    { id = CLOTH, count = 3, buyout = 271, link = WoW.link(CLOTH) },             -- 90.33: 91 each, the cheapest
+    { id = CLOTH, count = 5, buyout = 0, link = WoW.link(CLOTH) },               -- bid only: skipped
+    { id = CLOTH, count = 2, buyout = 600, link = WoW.link(CLOTH), all = false }, -- not all its info: still counts
+    { id = SWORD, count = 1, buyout = 50000, link = WoW.link(SWORD, { 12718 }) },
+    { id = SWORD, count = 1, buyout = 40000, link = WoW.link(SWORD, { 12905 }) },
+    { id = SWORD, count = 1, buyout = 30000, link = nil },                       -- no link: the item only
+    { id = BIG, count = 1, buyout = 100, link = WoW.link(BIG) },                 -- itemID too large: skipped
+}
+
+-- Not without the auction house.
+local ok, why = Scan.Start()
+check(not ok and why:find("open the auction house", 1, true), "no scan with the auction house closed")
+
+WoW.fire("AUCTION_HOUSE_SHOW")
+ok = Scan.Start()
+check(ok, "a scan starts with the auction house open")
+eq(WoW.ah.calls, 1, "  one ReplicateItems")
+eq(Scan.Phase(), "waiting", "  then it waits for the answer")
+ok, why = Scan.Start()
+check(not ok and why:find("already running", 1, true), "a second scan meanwhile is refused")
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+eq(Scan.Phase(), "waiting", "an event with no rows isn't the answer")
+
+-- The answer: read over several frames (a 2 ms budget of 1 ms reads: 2
+-- reads a frame, 64 rows), then saved.
+WoW.ah.live = true
+WoW.profileStep = 1
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+eq(Scan.Phase(), "reading", "the first event with rows starts the read")
+eq(GH.db.lastScan, time(), "  the answered scan's time is kept for the throttle")
+WoW.profileStep = 0.01
+for _ = 1, 20 do WoW.tick() end
+eq(Scan.Phase(), "idle", "read and saved")
+eq(priceOf(CLOTH), 91, "the cheapest unit price, rounded up")
+eq(priceOf(SWORD), 30000, "the item's price is its cheapest variant's, links or not")
+eq(priceOf(Store.Key(SWORD, 12718)), 50000, "each variant has its own")
+eq(priceOf(Store.Key(SWORD, 12905)), 40000, "  both of them")
+eq(priceOf(BIG), nil, "an itemID of 2^20 is skipped")
+check(chatHas("4 prices (4 new) from 8 auctions") , "the chat says what was saved")
+local _, b = Store.Get(P, CLOTH)
+check(b.src == "me" and b.by == "Karuzo Morphisto" and b.t == GetServerTime(), "  in a batch of ours, at server time")
+
+-- A multi-frame read, counted: 400 rows at 2 reads a frame are several frames.
+do
+    local rows = {}
+    for i = 1, 400 do rows[i] = { id = CLOTH, count = 1, buyout = 1000 + i } end
+    WoW.ah.rows = rows
+    WoW.epoch = WoW.epoch + 16 * 60
+    Scan.Start()
+    WoW.profileStep = 1
+    WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+    local frames = 0
+    while Scan.Phase() == "reading" and frames < 100 do WoW.tick(); frames = frames + 1 end
+    WoW.profileStep = 0.01
+    check(frames > 3, "a large read spans several frames (" .. frames .. ")")
+    for _ = 1, 5 do WoW.tick() end
+    eq(priceOf(CLOTH), 1001, "  and finds the cheapest")
+end
+
+-- The throttle: 15 minutes after the last answered scan, ours or Auctionator's.
+ok, why = Scan.Start()
+check(not ok and why:find("next in 15 min", 1, true), "a scan right after the last is refused")
+check(Scan.Status():find("Next full scan in 15 min", 1, true), "  the status line says when")
+WoW.epoch = WoW.epoch + 15 * 60
+eq(Scan.ReadyIn(), 0, "15 minutes later it is ready")
+Auctionator = { SavedState = { TimeOfLastReplicateScan = time() - 60 } }
+eq(Scan.ReadyIn(), 14 * 60, "Auctionator's scan a minute ago counts too")
+Auctionator = nil
+
+-- No answer (throttled): the scan stops, nothing changes, the throttle stays.
+WoW.epoch = WoW.epoch + 15 * 60
+local last = GH.db.lastScan
+WoW.ah.live = false
+Scan.Start()
+newChat()
+WoW.advance(91)
+eq(Scan.Phase(), "idle", "no answer in 90 s: the scan stops")
+check(chatHas("No answer from the server"), "  and says so")
+eq(GH.db.lastScan, last, "  an unanswered call doesn't count for the throttle")
+
+-- The auction house closed during the read: stopped, nothing changed.
+WoW.ah.rows = {}
+for i = 1, 400 do WoW.ah.rows[i] = { id = CLOTH, count = 1, buyout = 5 } end
+Scan.Start()
+WoW.ah.live = true
+WoW.profileStep = 1
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+WoW.tick()
+eq(Scan.Phase(), "reading", "a read under way")
+WoW.ah.live = false
+WoW.fire("AUCTION_HOUSE_CLOSED")
+WoW.profileStep = 0.01
+eq(Scan.Phase(), "idle", "closing the auction house stops it")
+check(chatHas("Nothing changed"), "  and says nothing changed")
+for _ = 1, 5 do WoW.tick() end
+eq(priceOf(CLOTH), 1001, "  the price is the last saved one")
+
+-- Closed during the save: the save runs to the end.
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = {}
+for i = 1, 300 do WoW.ah.rows[i] = { id = 50000 + i, count = 1, buyout = 3 } end
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+WoW.tick()
+WoW.profileStep = 1
+WoW.tick()
+eq(Scan.Phase(), "saving", "a save under way")
+WoW.ah.live = false
+WoW.fire("AUCTION_HOUSE_CLOSED")
+WoW.profileStep = 0.01
+for _ = 1, 5 do WoW.tick() end
+eq(Scan.Phase(), "idle", "the save ends with the auction house closed")
+eq(priceOf(50300), 3, "  with every price in")
+
+done("test_scan")
