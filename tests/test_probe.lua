@@ -111,9 +111,18 @@ WoW.fire("AUCTION_HOUSE_SHOW")
 eq(d:At(), 4, "the auction house opens, the memory is read, then Scan")
 d:Press("Scan")
 eq(replicates, 1, "Scan calls ReplicateItems once")
+-- Run #937: the first answer can carry no rows; the read waits for an event with rows.
+live = false
 WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 d:Advance(1)
-eq(d:At(), 7, "the answer: the read pass starts")
+eq(d:At(), 5, "an answer with 0 rows: still waiting")
+check(d:View().status:find("answered with 0 rows", 1, true), "  and the panel says so")
+live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+d:Advance(1)
+eq(d:At(), 7, "the rows come: the read pass starts")
+eq(GlassHouseProbeDB.result.rowsAtFirst, 0, "the first answer's rows are saved")
+eq(GlassHouseProbeDB.result.rowsEvent, 2, "  and the event that brought rows")
 ticks()
 d:Advance(1)
 local S = T.scan()
@@ -142,7 +151,7 @@ rows[7].notAll, rows[7].buyout = false, 650
 d:Advance(4)
 eq(d:At(), 11, "  not quiet for 5 s yet")
 d:Advance(2)
-eq(R.storm.events, 4, "every event counted")
+eq(R.storm.events, 5, "every event counted")
 check(not logHas("REPLICATE_ITEM_LIST_UPDATE #4"), "  but not each one logged")
 eq(R.recount.still, 0, "the recount: none still incomplete")
 eq(R.recount.priceChanged, 1, "  one sampled price changed")
@@ -166,8 +175,14 @@ local function reload()
     end)
     T = NS._test
 end
+eq(GlassHouseProbeDB.prices[T.SENTINEL_KEY], T.BOUNDARY.mid, "a sentinel is saved inside the prices table")
+check(GlassHouseProbeDB.sample and GlassHouseProbeDB.prices[GlassHouseProbeDB.sample.key] == GlassHouseProbeDB.sample.value,
+    "  and a real entry to compare")
+eq(d:At(), 17, "a full exit, not a /reload")
+eq(select(2, d:At()).reload, "exit", "  asked as one")
 reload()
-eq(d:Result(18).check, "PASS", "the boundary values read back")
+eq(d:Result(18).check, "PASS", "the saved numbers read back after the restart")
+check(tostring(d:Result(18).checkDetail):find("6 entries for 6 saved", 1, true), "  with the entry count")
 check(GlassHouseProbeDB.loadsLog[#GlassHouseProbeDB.loadsLog].keys == 6, "the load is recorded with its prices")
 eq(GlassHouseProbeDB.prices, nil, "the prices are forgotten for the empty run")
 reload()
@@ -189,6 +204,36 @@ check(tostring(d:Result(7).checkDetail or d:Result(7).detail):find("item 200 at 
 eq(#T.scan().marks, 1, "  only that one")
 d:Press("Yes")
 eq(d:Record().status, "done", "the market procedure ends")
+
+-- A persistence check that bites: an entry changed, or one lost.
+GlassHouseProbeDB.prices = { [T.SENTINEL_KEY] = T.BOUNDARY.mid, [300] = 1 }
+GlassHouseProbeDB.pricesKeys, GlassHouseProbeDB.sample = 1, { key = 300, value = 2 }
+GlassHouseProbeDB.boundary = { max53 = T.BOUNDARY.max53, mid = T.BOUNDARY.mid }
+check(not T.checkPersisted(), "a changed entry fails the persistence check")
+GlassHouseProbeDB.sample.value = 1
+check(T.checkPersisted(), "  the same entry passes")
+GlassHouseProbeDB.pricesKeys = 2
+check(not T.checkPersisted(), "  a lost entry fails it")
+GlassHouseProbeDB.prices[T.SENTINEL_KEY] = 5
+GlassHouseProbeDB.pricesKeys = 1
+check(not T.checkPersisted(), "  and so does a changed sentinel")
+GlassHouseProbeDB.prices, GlassHouseProbeDB.pricesKeys, GlassHouseProbeDB.sample, GlassHouseProbeDB.boundary = nil, nil, nil, nil
+
+-- The market read cut short by the auction house closing: inconclusive (Codex on #9).
+d:Start(T.Probe, "market")
+d:Press("Next")
+WoW.fire("AUCTION_HOUSE_SHOW")
+d:Press("Scan")
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+d:Advance(1)
+WoW.fire("AUCTION_HOUSE_CLOSED")
+ticks()   -- the stub's rows stay readable: only the stop keeps the pass from going on
+d:Advance(1)
+eq(d:Result(7).check, "FAIL", "a market read cut short fails its check")
+check(tostring(d:Result(7).checkDetail):find("inconclusive", 1, true), "  as inconclusive")
+eq(GlassHouseProbeDB.result.interrupted.pass, "read", "  recorded")
+eq(T.scan().rows, 0, "the pass stopped at the close")
+d:Press("Stop")
 
 -- The whisper procedure: the test word arrives, with its server field.
 d:Start(T.Probe, "whisper")

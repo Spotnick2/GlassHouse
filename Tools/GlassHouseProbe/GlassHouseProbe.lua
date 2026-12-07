@@ -207,6 +207,13 @@ local function lastScans()
         newest > 0 and time() - newest < THROTTLE_S
 end
 
+-- Saved results: one table per run, written as each phase ends.
+local function result(fields)
+    if not DB then return end
+    DB.result = DB.result or {}
+    for k, v in pairs(fields) do DB.result[k] = v end
+end
+
 local function heldRows()
     local A = AH()
     return A and type(A.GetNumReplicateItems) == "function" and num(A.GetNumReplicateItems()) or 0
@@ -235,6 +242,7 @@ local function waitAnswer()
     if S.phase == "ready" then return true, "answered" end
     if S.phase == "failed" then return false, "failed: see /fp" end
     local waited = GetTime() - (S.callAt or GetTime())
+    if S.phase == "answered" then return false, string.format("%d s, answered with 0 rows so far", waited) end
     if waited >= HELD_AFTER_S and (S.heldBefore or 0) > 0 then
         S.n, S.phase, S.usedHeld = S.heldBefore, "ready", true
         say(string.format("SCAN no answer in %d s (throttled?): reading the %d rows already held", HELD_AFTER_S, S.n))
@@ -246,29 +254,33 @@ end
 -- Measured (run #935): one ReplicateItems is followed by ~177 000 of these over
 -- ~170 s, not one. So they are counted, the first three and every 10 000th
 -- logged, and the results kept in DB.result (the log keeps only 4000 lines).
+-- Run #937: the read found no rows, so the count is read at every event (a
+-- cheap call) and the first event with rows is recorded apart from the first.
 local function onReplicate()
     local ms = S.callT and (debugprofilestop() - S.callT) or nil
     S.events = S.events + 1
     S.lastEventAt, S.lastEventMs = GetTime(), ms
+    local n = heldRows()
+    S.n = n
     local ours = S.phase == "waiting"
     if ours then
-        S.phase = "ready"
-        local A = AH()
-        S.n = A and A.GetNumReplicateItems and num(A.GetNumReplicateItems())
-        S.firstMs = ms
-        if DB and DB.result then DB.result.firstEventMs, DB.result.rows = ms, S.n end
+        S.phase = "answered"
+        S.firstMs, S.rowsAtFirst = ms, n
+        result({ firstEventMs = ms, rowsAtFirst = n })
     end
-    if S.events <= 3 or S.events % 10000 == 0 then
-        say(string.format("SCAN REPLICATE_ITEM_LIST_UPDATE #%d after %s ms%s", S.events,
-            ms and string.format("%.0f", ms) or "?", ours and (": " .. tostring(S.n) .. " rows") or ""))
+    if n > 0 then
+        if not S.rowsEvent then
+            S.rowsEvent, S.rowsMs, S.nMin, S.nMax = S.events, ms, n, n
+            result({ rowsEvent = S.events, rowsMs = ms, rows = n })
+        end
+        if n < S.nMin then S.nMin = n end
+        if n > S.nMax then S.nMax = n end
     end
-end
-
--- Saved results: one table per run, written as each phase ends.
-local function result(fields)
-    if not DB then return end
-    DB.result = DB.result or {}
-    for k, v in pairs(fields) do DB.result[k] = v end
+    if S.phase == "answered" and n > 0 then S.phase = "ready" end
+    if S.events <= 3 or S.events % 10000 == 0 or S.events == S.rowsEvent then
+        say(string.format("SCAN REPLICATE_ITEM_LIST_UPDATE #%d after %s ms: %d rows%s", S.events,
+            ms and string.format("%.0f", ms) or "?", n, ours and " (the first after our call)" or ""))
+    end
 end
 
 -- The return shapes of GetReplicateItemInfo for the first rows (positions and
@@ -475,9 +487,16 @@ events:SetScript("OnEvent", function(_, event, ...)
         ah.open = true
     elseif event == "AUCTION_HOUSE_CLOSED" then
         ah.open = false
+        -- Measured (run #935): the rows go with the window. A pass cut short is
+        -- stopped and marked, never taken as complete (Codex on #9).
         if S.phase == "read" or S.phase == "audit" then
-            S.closedDuring = S.phase
-            say("SCAN the auction house closed during the " .. S.phase .. " pass (it goes on, to see if rows stay readable)")
+            S.interrupted = S.phase
+            local P = S[S.phase]
+            stopReading()
+            S.phase = "interrupted"
+            result({ interrupted = { pass = S.interrupted, at = P and P.i, of = S.n } })
+            say(string.format("SCAN the auction house closed during the %s pass, at row %s of %s: stopped, inconclusive",
+                S.interrupted, tostring(P and P.i), tostring(S.n)))
         end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
         onReplicate()
@@ -504,22 +523,39 @@ local THROTTLE_EVENTS = { "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HO
 -- second value is an ordinary large price with an odd slot.
 local BOUNDARY = { max53 = 2 ^ 53 - 1, mid = 98765432109 * 65536 + 4321 }
 
+-- A key no item has (suffix code 4000), holding a value computed here, so the
+-- prices table itself is checked against the code after a restart (Codex on #9).
+local SENTINEL_KEY = key(123, 4000)
+
 local function savePrices()
     if not S.packed then error("no packed table (run the scan first)") end
+    local k, v = next(S.packed)
     DB.prices, DB.pricesKeys, DB.pricesAt = S.packed, S.packedKeys, time()
+    DB.prices[SENTINEL_KEY] = BOUNDARY.mid
+    DB.sample = k and { key = k, value = v } or nil
     DB.boundary = { max53 = BOUNDARY.max53, mid = BOUNDARY.mid }
     S.packed = nil
-    say(string.format("SAVE %d packed prices and the boundary values go to disk at the /reload", DB.pricesKeys))
+    say(string.format("SAVE %d packed prices, a sentinel and the boundary values go to disk at the exit", DB.pricesKeys))
     return DB.pricesKeys
 end
 
-local function checkBoundary()
-    local b = DB.boundary
-    if type(b) ~= "table" then return false, "no boundary saved" end
+-- After a full exit and relaunch: the values computed in code, a real entry,
+-- and the entry count, all read back by a fresh client.
+local function checkPersisted()
+    local b, p = DB.boundary, DB.prices
+    if type(b) ~= "table" or type(p) ~= "table" then return false, "nothing saved came back" end
     local okA, okB = b.max53 == BOUNDARY.max53, b.mid == BOUNDARY.mid
-    local c, slot = unpack_(type(b.mid) == "number" and b.mid or 0)
-    return okA and okB, string.format("2^53-1 %s; a packed price %s (copper %.0f, slot %d)",
-        okA and "exact" or "CHANGED", okB and "exact" or "CHANGED", c, slot)
+    local okS = p[SENTINEL_KEY] == BOUNDARY.mid
+    local smp = DB.sample
+    local okE = type(smp) == "table" and p[smp.key] == smp.value
+    local n = 0
+    for _ in pairs(p) do n = n + 1 end
+    local okN = n == (DB.pricesKeys or -1) + 1
+    local c, slot = unpack_(type(p[SENTINEL_KEY]) == "number" and p[SENTINEL_KEY] or 0)
+    local function w(ok) return ok and "exact" or "CHANGED" end
+    return okA and okB and okS and okE and okN, string.format("2^53-1 %s; packed price %s; in the prices table: "
+        .. "sentinel %s (copper %.0f, slot %d), entry %s, %d entries for %s saved", w(okA), w(okB), w(okS), c, slot,
+        w(okE), n - 1, tostring(DB.pricesKeys))
 end
 
 local function loadLine()
@@ -553,6 +589,7 @@ Probe:Command("clear", function() Probe:ClearLog(); say("log cleared") end, "emp
 local function waitFor(phase, label)
     return function()
         if S.phase == phase then return true end
+        if S.phase == "interrupted" then return true, "interrupted: the auction house closed" end
         if S.phase == "failed" then return false, "failed: see /fp" end
         return false, label .. " (" .. tostring(S.phase) .. ")"
     end
@@ -560,7 +597,7 @@ end
 
 Probe:Steps("scan", {
     title = "#1: the full scan and its memory",
-    rev = 3,
+    rev = 4,
     { text = "Stand next to an auctioneer, with the auction house closed. This measures Glass House's scan: "
         .. "the rows, the time, the links, and the memory (the game may hitch at each reading).\n"
         .. "A full scan is throttled: best 15 minutes after the last one (Auctionator's too).",
@@ -648,15 +685,18 @@ Probe:Steps("scan", {
             say("SCAN " .. line)
             return line
         end },
-    { text = "Saving the packed table and two boundary numbers, for the /reload.", auto = true, run = savePrices },
-    { text = "Type /reload: the saved prices are written, then read back.", reload = true },
-    { text = "After the /reload: load time, memory with the prices loaded, the boundary.", auto = true, run = function()
-            local _, _, line = memPair("after /reload, " .. tostring(DB.pricesKeys) .. " prices loaded")
+    { text = "Saving the packed table, a sentinel and two boundary numbers, for the restart.", auto = true,
+        run = savePrices },
+    { text = "Exit the game fully (not /reload) and start it again, on this character: the saved prices are "
+        .. "written, then read by a fresh client.", reload = "exit" },
+    { text = "After the restart: load time, memory with the prices loaded, and the saved numbers read back.",
+        auto = true, run = function()
+            local _, _, line = memPair("after the restart, " .. tostring(DB.pricesKeys) .. " prices loaded")
             return loadLine() .. "; " .. line
         end,
-        check = checkBoundary },
+        check = checkPersisted },
     { text = "Forgetting the saved prices, for an empty comparison.", auto = true, run = function()
-            DB.prices, DB.pricesKeys = nil, nil
+            DB.prices, DB.pricesKeys, DB.sample = nil, nil, nil
             return "forgotten"
         end },
     { text = "Type /reload once more: the same, empty.", reload = true },
@@ -678,7 +718,7 @@ end
 
 Probe:Steps("market", {
     title = "#1: does this auction house show another server's or faction's auction?",
-    rev = 2,
+    rev = 3,
     { text = "This character watches. Note who it is.\nThis needs a fresh full scan, and a full scan is throttled: "
         .. "the Scan step must come 15 minutes after the last one (Auctionator's too, so leave its autoscan off).",
         auto = true, run = function()
@@ -701,8 +741,12 @@ Probe:Steps("market", {
             pass("read", readRow, function() say("MARKET " .. marksLine()) end)
             return "reading"
         end },
-    { text = "Reading...", timeout = 600, wait = waitFor("read done", "reading"),
-        check = function() return true, marksLine() end },
+    { text = "Reading... Keep the auction house open: a read cut short proves nothing.", timeout = 600,
+        wait = waitFor("read done", "reading"),
+        check = function()
+            if S.interrupted then return false, "inconclusive: the auction house closed during the read; " .. marksLine() end
+            return true, marksLine()
+        end },
     { text = "Is your auction in the list (the step above, or /fp)?", ask = true },
 })
 
@@ -794,5 +838,5 @@ end)
 NS._test = {
     Probe = Probe, bonusIDs = bonusIDs, pack = pack, unpack = unpack_, key = key, percentile = percentile,
     ruleset = ruleset, serverField = serverField, scan = function() return S end, ah = ah,
-    BOUNDARY = BOUNDARY, checkBoundary = checkBoundary, whisper = whisper,
+    BOUNDARY = BOUNDARY, checkPersisted = checkPersisted, SENTINEL_KEY = SENTINEL_KEY, whisper = whisper,
 }

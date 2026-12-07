@@ -41,10 +41,21 @@ timing lines were lost. The next version saves each result in `GlassHouseProbeDB
   window, so the read must finish while it is open (acquisition cancelled on close, as planned).
 - **SavedVariables:** 25 290 packed prices take 609 KB of the file (about 24 bytes each), integers
   written digit-exact: 2^53−1 as `9007199254740991`, a packed price as `6472691358699745`.
+- **Load time:** the probe's SavedVariables loaded in 31.2 ms with the 25 290 prices (the next
+  `/reload`, run #936), against 2.3 ms empty (run #935's start). A `/reload`, not a cold start: the
+  next run measures it after a full exit.
 - **Memory:** the whole Lua heap was 500-530 MB held (the owner's full UI). The probe's figures
   (8.7 MB held with the scan staged, 11.9 MB with the packed table "alone") are not the table's
   cost: they include a list of every event's time and other scan leftovers. Re-measured by the
   next version, which releases those first.
+
+### Scan, run #937 (2026-12-07)
+
+Stopped at the read step: "no rows to read". That version noted the row count only at the first
+`REPLICATE_ITEM_LIST_UPDATE` after the call, which came with 0 rows. The call came about 12 minutes
+after run #935's, inside the 15-minute throttle. The probe now reads the count at every event,
+records the first event with rows apart from the first, and waits for rows. Whether a throttled
+call answers with an empty event is for the next run to show.
 
 ## Still open
 
