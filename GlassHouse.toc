@@ -5,6 +5,7 @@
 ## Version: @project-version@
 ## X-License: MIT
 ## X-Curse-Project-ID: 1857732
+## X-Wago-ID: qGYB5gNg
 ## SavedVariables: GlassHouseDB
 
 GlassHouse.lua
