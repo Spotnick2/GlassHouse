@@ -79,7 +79,7 @@ Every step's numbers are in `GlassHouseProbeDB.result` and `.mem`; the record is
   `..._SYSTEM_READY`) fire when the auction house opens, not for `ReplicateItems`.
 - **No owner:** positions 12-15 of `GetReplicateItemInfo` (bidder, owner, owner's full name) are nil
   on every row. So the market test can only tell a posted auction by its item and buyout together;
-  whether it finds them is still open (run #661, below, couldn't be read).
+  run #666, below, found its control and its cross-realm marker that way.
 
 ### Market, runs #661 and #941 (2026-12-07): unreadable
 
@@ -89,6 +89,29 @@ own account at the same time: Kaleidria in run #661, Drakuza in run #941. In bot
 only the first 50 auctions at ..77s 77c, real ones filled that cap, and neither posted item was
 among them, not even the watcher's own: inconclusive, not a miss. The next version saves every
 match (#11).
+
+### Market, run #666 and live searches (2026-12-07): one auction house per faction, across realms
+
+**Run #666** (probe rev 6 from #11, 13:50; watcher Kaleidria, Realm 1, server field 6796, Horde): a
+complete read, 237 988 rows, 55 auctions at ..77s 77c, every one saved.
+
+| Marker | Posted by | In the scan |
+|---|---|---|
+| `6470:17777` Deviate Scale | Kaleidria (Realm 1, 6796, Horde): the watcher, the control | yes |
+| `4589:17777` Long Elegant Feather | Drakuza (Realm 7, 6933, Horde) | **yes** |
+| `2320:27777` Coarse Thread | Karuzo (Realm 1, 6796, Alliance), minutes before the scan | **no** |
+
+**Live searches right after** (the auction house's own search, not a snapshot), "Coarse Thread" on
+Realm 1 from both factions:
+- Kaleidria (Horde) saw 1 820 available, cheapest 20c, no 2g 77s 77c listing.
+- Karuzo (Alliance) saw 10 029 available, cheapest 12c, and the 2g 77s 77c listing marked as its own.
+
+Two different stocks with different prices on the same realm at the same time: the miss in the scan
+is the factions' markets being separate, not a scan lagging behind a fresh post.
+
+**So:** one auction house per faction, shared by the PvE realms (6796 and 6933). The partition id
+stays `ruleset:faction`. The owner's two accounts (one on each realm) share their Horde prices, and
+so would their Alliance ones.
 
 **Reading**
 - **341 057 rows in 2 290 frames:** 5 134 ms of work, **66 rows/ms**, 39.4 s wall at 2 ms a frame;
@@ -146,7 +169,8 @@ match (#11).
 |---|---|---|
 | Links re-read after the events stop | M2's scan (its own count) | suffix prices for 44 % of gear rows |
 | The prices' cost on a cold load (empty vs populated, both after a full exit) | `scan`'s last steps, or M2's in-game check | none: 25-31 ms in all is fine either way |
-| Market across server fields | `market` from the other PvE server | every shared feature (M3-M5) |
-| Market across factions | `market` from the other faction | the partition id (faction in or out) |
-| Whisper across rulesets / factions | `whisper` | M4 whisper replies |
-| Guild confined to one market | `guild` | M4 guild replies, M5 |
+| Whisper across factions (no character on another ruleset to test that) | `whisper` | M4 whisper replies |
+| Guild confined to one market (one faction; its realms share one) | `guild` | M4 guild replies, M5 |
+
+Settled: the market is shared across the PvE realms and separate per faction (run #666 and the live
+searches, above).

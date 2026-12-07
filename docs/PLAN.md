@@ -75,11 +75,14 @@ simple claim exchange (F3).
   other PvE server field (6796 vs 6933) and (b) the other faction. If (a) fails, markets are
   per server: stop and take it to the owner (the realm rule forbids keying by the server field).
   If (b) succeeds, drop faction from the partition id.
+  **Measured (2026-12-07, `docs/FOREVER-PROBE.md`, run #666):** (a) passes, a Realm 7 auction is in
+  a Realm 1 scan; (b) fails, the two factions see different stock on the same realm. The partition
+  id stays `ruleset:faction`.
 - Every wire message (sync, guild, claim) is `GH1|<type>|<partition>|…`; a mismatching partition is
   dropped on receive and never sent. Opt-in, guild membership and partition are re-checked at send
   time and at receive time.
 - **Each chat reply channel is gated on evidence that it stays within the final partition**
-  (ruleset, plus faction if (b) above fails). Controlled tests in the probe: whisper our character
+  (ruleset and faction, since (b) above failed). Controlled tests in the probe: whisper our character
   from a character on another ruleset, and from the other faction; try to bring a character of
   another server field / faction into the guild (or chat in its guild channel), not just a roster
   sample.
