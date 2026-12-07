@@ -254,8 +254,9 @@ end
 -- Measured (run #935): one ReplicateItems is followed by ~177 000 of these over
 -- ~170 s, not one. So they are counted, the first three and every 10 000th
 -- logged, and the results kept in DB.result (the log keeps only 4000 lines).
--- Run #937: the read found no rows, so the count is read at every event (a
--- cheap call) and the first event with rows is recorded apart from the first.
+-- Run #937: a throttled call got no event at all, and the read step then found
+-- no rows. The count is read at every event (a cheap call), the first event
+-- with rows is recorded apart from the first, and the read waits for rows.
 local function onReplicate()
     local ms = S.callT and (debugprofilestop() - S.callT) or nil
     S.events = S.events + 1

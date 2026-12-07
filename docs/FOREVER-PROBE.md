@@ -51,11 +51,16 @@ timing lines were lost. The next version saves each result in `GlassHouseProbeDB
 
 ### Scan, run #937 (2026-12-07)
 
-Stopped at the read step: "no rows to read". That version noted the row count only at the first
-`REPLICATE_ITEM_LIST_UPDATE` after the call, which came with 0 rows. The call came about 12 minutes
-after run #935's, inside the 15-minute throttle. The probe now reads the count at every event,
-records the first event with rows apart from the first, and waits for rows. Whether a throttled
-call answers with an empty event is for the next run to show.
+- **A throttled call gets no answer at all:** no `REPLICATE_ITEM_LIST_UPDATE` in 180 s, and no
+  AH throttle event either. The call (01:07) came about 12 minutes after run #935's first scan and
+  8 minutes after its unanswered second call. The probe then failed on the read step ("no rows to
+  read"). It now waits for an event with rows, and reads the count at every event.
+- **The prices in memory:** with the 25 290 prices saved by run #935 loaded, the probe held
+  2 408 KB; with them dropped, 617 KB. **The packed prices cost 1.79 MB** on the client (the plan's
+  32-bit estimate was 2.0 MB).
+- **Load time:** 30.4 ms and 31.2 ms with the 25 290 prices, over two `/reload`s.
+- `Auctionator.SavedState` wasn't readable ("Auctionator never"), so the probe's own saved time
+  is the only reliable one.
 
 ## Still open
 
