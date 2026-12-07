@@ -124,6 +124,43 @@ check(chatHas("Nothing changed"), "  and says nothing changed")
 for _ = 1, 5 do WoW.tick() end
 eq(priceOf(CLOTH), 1001, "  the price is the last saved one")
 
+-- Cancel: while reading, nothing changes; while saving, refused.
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = {}
+for i = 1, 400 do WoW.ah.rows[i] = { id = CLOTH, count = 1, buyout = 7 } end
+ok, why = Scan.Cancel()
+check(not ok and why:find("no scan", 1, true), "nothing to cancel when idle")
+Scan.Start()
+WoW.ah.live = true
+WoW.profileStep = 1
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+WoW.tick()
+local text, _, progress = Scan.Status()
+check(progress > 0.3 and progress < 0.9 and text:find("Reading", 1, true), "reading: the bar is between 30 % and 90 %")
+ok = Scan.Cancel()
+WoW.profileStep = 0.01
+check(ok and Scan.Phase() == "idle", "Cancel stops a read")
+for _ = 1, 5 do WoW.tick() end
+eq(priceOf(CLOTH), 1001, "  and nothing changed")
+check(chatHas("Scan cancelled. Nothing changed."), "  it says so")
+check(select(3, Scan.Status()) == nil, "  no bar once idle")
+
+-- Cancelled while waiting, and the server answers anyway: its 15 minutes count.
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.live = false
+Scan.Start()
+text, _, progress = Scan.Status()
+check(text:find("Waiting", 1, true) and progress >= 0 and progress <= 0.3, "waiting: the bar's first 30 %")
+WoW.advance(5)
+Scan.Cancel()
+eq(Scan.ReadyIn(), 0, "a cancelled wait doesn't count yet")
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+eq(Scan.Phase(), "idle", "  the late answer isn't read")
+eq(Scan.ReadyIn(), 15 * 60, "  but its 15 minutes count")
+WoW.advance(91)
+
 -- Closed during the save: the save runs to the end.
 WoW.fire("AUCTION_HOUSE_SHOW")
 WoW.epoch = WoW.epoch + 16 * 60
@@ -136,6 +173,9 @@ WoW.tick()
 WoW.profileStep = 1
 WoW.tick()
 eq(Scan.Phase(), "saving", "a save under way")
+ok, why = Scan.Cancel()
+check(not ok and why:find("being saved", 1, true), "a save can't be cancelled")
+check(select(3, Scan.Status()) >= 0.9, "saving: the bar's last 10 %")
 WoW.ah.live = false
 WoW.fire("AUCTION_HOUSE_CLOSED")
 WoW.profileStep = 0.01

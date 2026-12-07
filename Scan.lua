@@ -215,10 +215,42 @@ function Scan.Start()
     return true
 end
 
+-- Cancels a scan still fetching (waiting or reading): nothing changes. The
+-- save can't be cancelled (docs/PLAN.md "Scan": a commit always ends); it
+-- takes a few seconds. Returns true, or false and why not.
+function Scan.Cancel()
+    if S.phase == "saving" then return false, "the prices are being saved: a few seconds." end
+    if S.phase ~= "waiting" and S.phase ~= "reading" then return false, "no scan is running." end
+    local wasWaiting, callAt = S.phase == "waiting", S.callAt
+    abort("Scan cancelled. Nothing changed.", "Cancelled")
+    if wasWaiting then
+        -- The server may still answer this call (and start its 15 minutes):
+        -- listen until the answer would have timed out.
+        S.listenUntil, S.listenEnd = true, callAt + ANSWER_S
+        events:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+        C_Timer.After(ANSWER_S, function()
+            if S.listenUntil and S.phase == "idle" then
+                S.listenUntil = nil
+                events:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+            end
+        end)
+    end
+    return true
+end
+
 local function onRows()
-    if S.phase ~= "waiting" then return end
     local n = C_AuctionHouse.GetNumReplicateItems()
     if not (n and n > 0) then return end
+    if S.phase == "idle" and S.listenUntil then
+        -- Cancelled while waiting, and the server answered anyway: its 15
+        -- minutes run from now, so the countdown says so. Nothing is read.
+        events:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+        S.listenUntil = nil
+        if GetTime() <= S.listenEnd and GH.db then GH.db.lastScan = time() end
+        refresh()
+        return
+    end
+    if S.phase ~= "waiting" then return end
     events:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE")
     if GH.db then GH.db.lastScan = time() end
     S.phase, S.n, S.i, S.keys, S.skipped, S.noLink, S.staging = "reading", n, 0, 0, 0, 0, {}
@@ -253,17 +285,24 @@ end)
 
 local ui
 
--- The status line's text, and whether the button can start a scan.
+-- The status line's text, whether the button can start a scan, and during a
+-- scan its overall progress (0-1): waiting is the first 30 % (measured: an
+-- answer in about 23 s, counted against 25), reading up to 90 %, saving the rest.
+local WAIT_PART, READ_PART, TYPICAL_WAIT_S = 0.3, 0.6, 25
 function Scan.Status()
     local p = S.phase
     if p == "waiting" then
-        return string.format("Waiting for the server... %d s", math.floor(GetTime() - S.callAt)), false
+        local waited = GetTime() - S.callAt
+        return string.format("Waiting for the server... %d s", math.floor(waited)), false,
+            WAIT_PART * math.min(1, waited / TYPICAL_WAIT_S)
     elseif p == "reading" then
-        return string.format("Reading %d%%: keep the auction house open", math.floor(100 * S.i / S.n)), false
+        local done = S.i / S.n
+        return string.format("Reading %d%%: keep the auction house open", math.floor(100 * done)), false,
+            WAIT_PART + READ_PART * done
     elseif p == "saving" then
         local c = S.commit
-        local total = math.max(1, S.keys)
-        return string.format("Saving %d%%", math.floor(100 * math.min(1, (c.set + c.kept) / total))), false
+        local done = math.min(1, (c.set + c.kept) / math.max(1, S.keys))
+        return string.format("Saving %d%%", math.floor(100 * done)), false, WAIT_PART + READ_PART + (1 - WAIT_PART - READ_PART) * done
     end
     local wait = Scan.ReadyIn()
     local text = wait > 0 and string.format("Next full scan in %d min", math.ceil(wait / 60)) or "Ready for a full scan"
@@ -274,9 +313,28 @@ end
 
 function Scan.UpdateUI()
     if not ui then return end
-    local text, can = Scan.Status()
-    ui.status:SetText(text)
-    ui:SetEnabled(can)
+    local text, can, progress = Scan.Status()
+    local p = S.phase
+    if p == "waiting" or p == "reading" then
+        ui:SetText("Cancel")
+        ui:SetEnabled(true)
+    elseif p == "saving" then
+        ui:SetText("Saving...")
+        ui:SetEnabled(false)
+    else
+        ui:SetText("Full scan")
+        ui:SetEnabled(can)
+    end
+    if progress then
+        ui.status:Hide()
+        ui.bar:SetValue(progress)
+        ui.bar.text:SetText(text)
+        ui.bar:Show()
+    else
+        ui.bar:Hide()
+        ui.status:SetText(text)
+        ui.status:Show()
+    end
 end
 
 function Scan.ShowUI()
@@ -291,24 +349,47 @@ function Scan.ShowUI()
         else
             ui:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 172, 4)
         end
+        -- Above the window's own frames (its tabs, insets), so nothing covers the status.
+        ui:SetFrameLevel(parent:GetFrameLevel() + 20)
         ui:SetText("Full scan")
         ui.status = ui:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         ui.status:SetPoint("LEFT", ui, "RIGHT", 8, 0)
+        -- The progress bar, in the status line's place during a scan.
+        local bar = CreateFrame("StatusBar", nil, ui)
+        bar:SetSize(260, 16)
+        bar:SetPoint("LEFT", ui, "RIGHT", 8, 0)
+        bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+        bar:SetStatusBarColor(0.5, 0.83, 1)
+        bar:SetMinMaxValues(0, 1)
+        local bg = bar:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints(bar)
+        bg:SetColorTexture(0, 0, 0, 0.5)
+        bar.text = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        bar.text:SetPoint("CENTER", bar, "CENTER", 0, 0)
+        bar:Hide()
+        ui.bar = bar
         ui:SetScript("OnClick", function()
-            local ok, why = Scan.Start()
-            if not ok then say("can't scan: " .. why) end
+            local ok, why
+            if S.phase == "idle" then
+                ok, why = Scan.Start()
+                if not ok then say("can't scan: " .. why) end
+            else
+                ok, why = Scan.Cancel()
+                if not ok then say("can't cancel: " .. why) end
+            end
         end)
         ui:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:AddLine("Glass House full scan")
             GameTooltip:AddLine("Every auction's price, in about a minute. Keep the auction house open until "
                 .. "the reading is done. The server allows one about every 15 minutes.", 1, 1, 1, true)
+            GameTooltip:AddLine("Cancel stops it while it fetches, and nothing changes.", 1, 1, 1, true)
             GameTooltip:Show()
         end)
         ui:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end
     if ui.ticker then ui.ticker:Cancel() end
-    ui.ticker = C_Timer.NewTicker(1, Scan.UpdateUI)
+    ui.ticker = C_Timer.NewTicker(0.25, Scan.UpdateUI)
 end
 
 function Scan.HideUI()

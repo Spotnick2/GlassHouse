@@ -32,7 +32,11 @@ check(button, "the Full scan button is on the auction house")
 eq(select(2, button:GetPoint(1)), AuctionHouseFrame.MoneyFrameBorder, "  right of the gold")
 button._scripts.OnEnter(button)
 button._scripts.OnLeave(button)
+eq(button:GetText(), "Full scan", "the button reads Full scan")
 button._scripts.OnClick(button)
+eq(button:GetText(), "Cancel", "  then Cancel while it fetches")
+check(button.bar:IsShown() and not button.status:IsShown(), "  with the progress bar in the status line's place")
+check(button:GetFrameLevel() > AuctionHouseFrame:GetFrameLevel(), "  above the auction house's own frames")
 WoW.ah.live = true
 WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 for _ = 1, 10 do WoW.tick() end
