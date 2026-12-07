@@ -169,8 +169,28 @@ so would their Alliance ones.
 |---|---|---|
 | Links re-read after the events stop | M2's scan (its own count) | suffix prices for 44 % of gear rows |
 | The prices' cost on a cold load (empty vs populated, both after a full exit) | `scan`'s last steps, or M2's in-game check | none: 25-31 ms in all is fine either way |
-| Whisper across factions (no character on another ruleset to test that) | `whisper` | M4 whisper replies |
-| Guild confined to one market (one faction; its realms share one) | `guild` | M4 guild replies, M5 |
 
 Settled: the market is shared across the PvE realms and separate per faction (run #666 and the live
-searches, above).
+searches, above); whispers and guilds stay within one market (below).
+
+### Whisper and guild (2026-12-07): both stay within one market
+
+**Game rules, from the owner** (Forever's own rules, which a player knows; not probed):
+- **Rulesets are isolated:** each ruleset (PvE, PvP, Hardcore) has its own auction house, on
+  purpose: resources are harder to gather on PvP, and Hardcore is its own economy. A whisper can't
+  cross rulesets, and a guild can't either.
+- **Factions:** a whisper can't cross factions, and a guild can't either.
+- **One PvE ruleset, many hidden servers:** they all share the faction's auction house, which run
+  #666 measured for 6796 and 6933.
+
+**Measured:**
+- **`whisper`, run #669:** watcher Kaleidria (Realm 1, 6796, Horde). Drakuza (Realm 7, 6933,
+  Horde) whispered `ghtest`, which arrived with no error, carrying server field 6933. Whispers cross
+  the hidden servers within a faction. The step's text still asked for "another ruleset", which the
+  owner has no character for.
+- **`guild`, run #670:** the owner's guild has 459 members on 9 server fields (6794, 6796, 6797, 6921,
+  6923, 6925, 6929, 6931, 6933), all PvE and all Horde. The owner's Realm 7 character is already a
+  member, and inviting the other faction is refused ("not allowed").
+
+**So:** a whisper or a guild never reaches another market. The PLAN's reply gates pass: whispers
+can be answered for anyone, and guild replies and the guild share can ship (each still opt-in).

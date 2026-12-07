@@ -90,6 +90,11 @@ simple claim exchange (F3).
   - Whispers are answered for anyone only if every cross-partition whisper test fails to deliver.
     Otherwise only for guild members (if the guild gate passed) and own alts whose LibAccountSync
     peer **currently** reports the same partition (the sync HELLO carries it).
+  - **Settled (2026-12-07, `docs/FOREVER-PROBE.md`, "Whisper and guild"):** whispers and guilds
+    can't cross a ruleset or a faction in Forever (the owner, from the game's rules), and they do
+    cross the hidden PvE servers, which share one market (runs #666, #669, #670). Both gates pass:
+    whispers are answered for anyone, and guild replies and the guild share ship (opt-in). The
+    partition check on every message stays, as a guard.
 
 ### Data model (`GlassHouseDB`, account-wide) (F4, F5)
 - `prices[partition][key] = unitCopper * 65536 + slot` (one number per key, no per-key table).
