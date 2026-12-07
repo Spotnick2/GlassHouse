@@ -7,9 +7,10 @@ dofile("tests/harness.lua")
 Kit.checkToc(TOC)
 local toc = io.open(TOC):read("*a")
 check(toc:find("\n## SavedVariables: GlassHouseDB\r?\n"), "saved variables declared")
--- CurseForge's webhook reads this from the packaged TOC: a wrong ID builds
--- into another project.
+-- The publishers read these from the packaged TOC: CurseForge's webhook, and
+-- the `wago` job (RELEASING.md section 1). A wrong ID uploads to another project.
 check(toc:find("\n## X%-Curse%-Project%-ID: 1857732\r?\n"), "the CurseForge project ID")
+check(toc:find("\n## X%-Wago%-ID: qGYB5gNg\r?\n"), "the Wago project ID")
 eq(tocFiles()[#tocFiles()], "GlassHouse.lua", "the bootstrap loads last")
 
 -- A fresh install starts an empty account-wide table.

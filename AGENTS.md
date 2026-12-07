@@ -42,8 +42,9 @@ Vanilla, API assumptions are Retail. **Its auction house is Retail's** (`C_Aucti
   released, the shape is a contract: add fields, don't repurpose them.
 - **Status:** milestone 0, the scaffold. Milestone 1 is the probe (`docs/PLAN.md` "Milestones").
 - **Releases:** CurseForge project **1857732** (`https://www.curseforge.com/wow/addons/glass-house`),
-  built by its tag webhook; no CurseForge key lives here. The Wago project doesn't exist yet
-  (owner, at release prep), so a tag's `wago` job fails until `X-Wago-ID` is in the TOC.
+  built by its tag webhook; no CurseForge key lives here. Wago Addons project **`qGYB5gNg`**
+  (`https://addons.wago.io/addons/qGYB5gNg`): a tag's `wago` job uploads the zip CI built to the
+  project the packaged TOC's `X-Wago-ID` names, with the `WAGO_API_TOKEN` secret.
 
 ## Layout
 
