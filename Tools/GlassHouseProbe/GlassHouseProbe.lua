@@ -721,7 +721,7 @@ end
 
 Probe:Steps("market", {
     title = "#1: does this auction house show another server's or faction's auction?",
-    rev = 5,
+    rev = 6,
     { text = "This character watches. Note who it is.\nThis needs a fresh full scan, and a full scan is throttled: "
         .. "the Scan step must come 15 minutes after the last one (Auctionator's too, so leave its autoscan off).",
         auto = true, run = function()
@@ -744,6 +744,10 @@ Probe:Steps("market", {
         .. "auction. No answer in 3 minutes means throttled: Stop, wait, and start again.", timeout = 180,
         wait = waitFor("ready", "waiting") },
     { text = "Looking for auctions at ..77s 77c.", auto = true, run = function()
+            -- Each read (a retry through Back and Run included) starts from nothing: a fresh
+            -- list, and nothing saved until it completes (Codex on #11).
+            S.marks, S.interrupted = {}, nil
+            DB.market.marks, DB.market.rows, DB.market.complete = nil, nil, false
             pass("read", readRow, function() saveMarks(); say("MARKET " .. marksLine() .. ", all saved") end)
             return "reading"
         end },
@@ -756,6 +760,11 @@ Probe:Steps("market", {
                     tostring(S.read and S.read.i), tostring(S.n))
             end
             return true, marksLine() .. ", all saved"
+        end,
+        -- Left before the read ended (Done, Back, Stop): the read stops there, so it can't
+        -- save after the check has said "nothing saved" (Codex on #11).
+        leave = function()
+            if S.phase == "read" then stopReading(); S.phase = "read left" end
         end },
     { text = "If the step above passed, every auction at ..77s 77c is saved, and Glass House's session looks your "
         .. "items up there after a /reload. If it failed, nothing was saved: run the procedure again. "

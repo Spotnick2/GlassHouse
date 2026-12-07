@@ -207,6 +207,22 @@ local marks = GlassHouseProbeDB.market.marks
 eq(#marks, 61, "every marked auction is saved, uncapped")
 eq(marks[1], "200:17777", "  as itemID:buyout, the posted one too")
 check(tostring(d:Result(7).checkDetail):find("61 auctions at ..77s 77c in 68 rows, all saved", 1, true), "  and counted")
+-- A retry (Back twice, Run) starts from nothing, and the first list isn't touched (Codex on #11).
+local first = GlassHouseProbeDB.market.marks
+d:Press("Back"); d:Press("Back")
+eq(d:At(), 6, "back on the read step")
+d:Press("Run")
+eq(GlassHouseProbeDB.market.complete, false, "a retried read starts unsaved")
+eq(GlassHouseProbeDB.market.marks, nil, "  with no list")
+ticks()
+d:Advance(1)
+eq(#GlassHouseProbeDB.market.marks, 61, "  a retry that completes saves its own list, not the first's doubled")
+eq(#first, 61, "  and the first read's list isn't appended to")
+d:Press("Back"); d:Press("Back"); d:Press("Run")
+d:Press("Done")
+eq(d:Result(7).check, "FAIL", "  Done early on the retry fails, the first read's flag doesn't pass it")
+ticks()
+eq(GlassHouseProbeDB.market.complete, false, "  and the retry, stopped, never saves")
 d:Press("Finish")
 eq(d:Record().status, "done", "the market procedure ends, with no question")
 for i = base + 1, base + 60 do rows[i] = nil end
@@ -256,7 +272,8 @@ eq(d:Result(7).check, "FAIL", "Done before the read ends fails the check")
 check(tostring(d:Result(7).checkDetail):find("inconclusive: the read stopped at row", 1, true), "  as inconclusive")
 eq(GlassHouseProbeDB.market.marks, nil, "  with no partial list saved")
 ticks()
-eq(GlassHouseProbeDB.market.complete, true, "  (a read that finishes afterwards still saves its whole list)")
+eq(GlassHouseProbeDB.market.complete, false, "  the read stopped when the step was left: it never saves later")
+eq(GlassHouseProbeDB.market.marks, nil, "  nor writes a list")
 d:Press("Stop")
 
 -- The whisper procedure: the test word arrives, with its server field.
