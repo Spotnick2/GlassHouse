@@ -81,38 +81,6 @@ Every step's numbers are in `GlassHouseProbeDB.result` and `.mem`; the record is
   on every row. So the market test can only tell a posted auction by its item and buyout together;
   run #666, below, found its control and its cross-realm marker that way.
 
-### Market, runs #661 and #941 (2026-12-07): unreadable
-
-Posted, quantity 1 at 1g 77s 77c: Deviate Scale (6470) from Kaleidria (Realm 1, server field 6796,
-Horde), and Long Elegant Feather (4589) from Drakuza (Realm 7, 6933, Horde). Each watched from its
-own account at the same time: Kaleidria in run #661, Drakuza in run #941. In both, the probe kept
-only the first 50 auctions at ..77s 77c, real ones filled that cap, and neither posted item was
-among them, not even the watcher's own: inconclusive, not a miss. The next version saves every
-match (#11).
-
-### Market, run #666 and live searches (2026-12-07): one auction house per faction, across realms
-
-**Run #666** (probe rev 6 from #11, 13:50; watcher Kaleidria, Realm 1, server field 6796, Horde): a
-complete read, 237 988 rows, 55 auctions at ..77s 77c, every one saved.
-
-| Marker | Posted by | In the scan |
-|---|---|---|
-| `6470:17777` Deviate Scale | Kaleidria (Realm 1, 6796, Horde): the watcher, the control | yes |
-| `4589:17777` Long Elegant Feather | Drakuza (Realm 7, 6933, Horde) | **yes** |
-| `2320:27777` Coarse Thread | Karuzo (Realm 1, 6796, Alliance), minutes before the scan | **no** |
-
-**Live searches right after** (the auction house's own search, not a snapshot), "Coarse Thread" on
-Realm 1 from both factions:
-- Kaleidria (Horde) saw 1 820 available, cheapest 20c, no 2g 77s 77c listing.
-- Karuzo (Alliance) saw 10 029 available, cheapest 12c, and the 2g 77s 77c listing marked as its own.
-
-Two different stocks with different prices on the same realm at the same time: the miss in the scan
-is the factions' markets being separate, not a scan lagging behind a fresh post.
-
-**So:** one auction house per faction, shared by the PvE realms (6796 and 6933). The partition id
-stays `ruleset:faction`. The owner's two accounts (one on each realm) share their Horde prices, and
-so would their Alliance ones.
-
 **Reading**
 - **341 057 rows in 2 290 frames:** 5 134 ms of work, **66 rows/ms**, 39.4 s wall at 2 ms a frame;
   frame p95 2.51 ms, max 7.50 ms (one frame). The auction house must stay open about 23 s + 40 s;
@@ -163,15 +131,39 @@ so would their Alliance ones.
 - Every row with a positive buyout counts toward its base key, complete or not. A suffix key needs
   the row's link.
 
-## Still open
+### Market, runs #661 and #941 (2026-12-07): unreadable
 
-| Question | Measured by | Gates |
+Posted, quantity 1 at 1g 77s 77c: Deviate Scale (6470) from Kaleidria (Realm 1, server field 6796,
+Horde), and Long Elegant Feather (4589) from Drakuza (Realm 7, 6933, Horde). Each watched from its
+own account at the same time: Kaleidria in run #661, Drakuza in run #941. In both, the probe kept
+only the first 50 auctions at ..77s 77c, real ones filled that cap, and neither posted item was
+among them, not even the watcher's own: inconclusive, not a miss. The next version saves every
+match (#11).
+
+### Market, run #666 and live searches (2026-12-07): one auction house per faction, across realms
+
+**Run #666** (probe rev 6 from #11, 13:50; watcher Kaleidria, Realm 1, server field 6796, Horde): a
+complete read, 237 988 rows, 55 auctions at ..77s 77c, every one saved. (Run #939 read 341 057 from
+Realm 7 at 01:18, 12 hours earlier: a row count moves with the time of day, so it says nothing about
+the realms. The shared marker below is the evidence.)
+
+| Marker | Posted by | In the scan |
 |---|---|---|
-| Links re-read after the events stop | M2's scan (its own count) | suffix prices for 44 % of gear rows |
-| The prices' cost on a cold load (empty vs populated, both after a full exit) | `scan`'s last steps, or M2's in-game check | none: 25-31 ms in all is fine either way |
+| `6470:17777` Deviate Scale | Kaleidria (Realm 1, 6796, Horde): the watcher, the control | yes |
+| `4589:17777` Long Elegant Feather | Drakuza (Realm 7, 6933, Horde) | **yes** |
+| `2320:27777` Coarse Thread | Karuzo (Realm 1, 6796, Alliance), minutes before the scan | **no** |
 
-Settled: the market is shared across the PvE realms and separate per faction (run #666 and the live
-searches, above); whispers and guilds stay within one market (below).
+**Live searches right after** (the auction house's own search, not a snapshot), "Coarse Thread" on
+Realm 1 from both factions:
+- Kaleidria (Horde) saw 1 820 available, cheapest 20c, no 2g 77s 77c listing.
+- Karuzo (Alliance) saw 10 029 available, cheapest 12c, and the 2g 77s 77c listing marked as its own.
+
+Two different stocks with different prices on the same realm at the same time: the miss in the scan
+is the factions' markets being separate, not a scan lagging behind a fresh post.
+
+**So:** one auction house per faction, shared by the PvE realms (6796 and 6933). The partition id
+stays `ruleset:faction`. The owner's two accounts (one on each realm) share their Horde prices, and
+so would their Alliance ones.
 
 ### Whisper and guild (2026-12-07): both stay within one market
 
@@ -192,5 +184,17 @@ searches, above); whispers and guilds stay within one market (below).
   6923, 6925, 6929, 6931, 6933), all PvE and all Horde. The owner's Realm 7 character is already a
   member, and inviting the other faction is refused ("not allowed").
 
-**So:** a whisper or a guild never reaches another market. The PLAN's reply gates pass: whispers
+**So:** a whisper or a guild never reaches another market. The PLAN's reply gates pass, on the
+owner's word for the boundaries the game's rules close (the owner's decision, in `docs/PLAN.md`,
+"Market scope") and on runs #666, #669 and #670 for the hidden servers: whispers
 can be answered for anyone, and guild replies and the guild share can ship (each still opt-in).
+
+## Still open
+
+| Question | Measured by | Gates |
+|---|---|---|
+| Links re-read after the events stop | M2's scan (its own count) | suffix prices for 44 % of gear rows |
+| The prices' cost on a cold load (empty vs populated, both after a full exit) | `scan`'s last steps, or M2's in-game check | none: 25-31 ms in all is fine either way |
+
+Settled: the market is shared across the PvE realms and separate per faction (run #666 and the live
+searches, above); whispers and guilds stay within one market (above).
