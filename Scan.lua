@@ -246,7 +246,9 @@ events:SetScript("OnEvent", function(_, event)
 end)
 
 --------------------------------------------------------------------------------
--- The button and its status line, under the auction house window.
+-- The button and its status line, in the window's bottom strip right of the
+-- gold (MoneyFrameBorder, Blizzard_AuctionHouseFrame.xml): free on every tab,
+-- while the strip's right end holds Cancel Auction and the Buyout buttons.
 --------------------------------------------------------------------------------
 
 local ui
@@ -282,11 +284,16 @@ function Scan.ShowUI()
         local parent = rawget(_G, "AuctionHouseFrame")
         if not parent then return end
         ui = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-        ui:SetSize(110, 22)
-        ui:SetPoint("TOPRIGHT", parent, "BOTTOMRIGHT", 0, -2)
+        ui:SetSize(100, 22)
+        local gold = parent.MoneyFrameBorder
+        if gold then
+            ui:SetPoint("LEFT", gold, "RIGHT", 8, 0)
+        else
+            ui:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 172, 4)
+        end
         ui:SetText("Full scan")
         ui.status = ui:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        ui.status:SetPoint("RIGHT", ui, "LEFT", -8, 0)
+        ui.status:SetPoint("LEFT", ui, "RIGHT", 8, 0)
         ui:SetScript("OnClick", function()
             local ok, why = Scan.Start()
             if not ok then say("can't scan: " .. why) end
