@@ -32,8 +32,8 @@ timing lines were lost. The next version saves each result in `GlassHouseProbeDB
   Glass House takes the first one and unregisters (Auctionator does the same).
 - **The read pass at 2 ms a frame:** frame p95 2.62 ms, max 3.65 ms, the clock read every 32 rows.
 - **Keys:** 7 218 base + 18 072 suffix = 25 290 (Auctionator's day had 33 198). 0 over 37 bits.
-- **Only weapons and armor carry bonus IDs:** 0 rows of another class with any, over every row's
-  link. Reading links for classes 2 and 4 only stands.
+- **Only weapons and armor carry bonus IDs, on the links that could be read:** 0 rows of another
+  class with any. Reading links for classes 2 and 4 only stands (run #939 qualifies it).
 - **Rows without all their info:** 99 502 of 341 346 (29 %) at reading; 75 272 still incomplete
   after asking for their items and 2 s.
 - **The throttle:** a second call about 3 minutes after the first got no answer in 60 s.
@@ -84,15 +84,20 @@ Every step's numbers are in `GlassHouseProbeDB.result` and `.mem`; the record is
 - **341 057 rows in 2 290 frames:** 5 134 ms of work, **66 rows/ms**, 39.4 s wall at 2 ms a frame;
   frame p95 2.51 ms, max 7.50 ms (one frame). The auction house must stay open about 23 s + 40 s;
   Glass House says so on its progress bar.
-- **Rows without all their info have valid prices.** 98 830 rows (29 %) came without all their info,
-  and 98 818 of them had a count and buyout. 66 626 were still incomplete after the events stopped.
-  Of 2 000 sampled, none changed count or buyout, nor became another item, once complete. The base
-  price uses every row.
+- **Rows without all their info have a price, unchanged at recount.** 98 830 rows (29 %) came
+  without all their info, and 98 818 of them had a positive count and buyout. 66 626 were still
+  incomplete after the events stopped. Of 2 000 sampled with a price, none had changed count, buyout
+  or item when counted again after the events. The recount didn't record which of the sampled rows
+  had completed by then, so this shows the price available at reading is stable, not that it is the
+  final one once complete (Codex on #10). The base minimum uses every row with a positive buyout.
 - **Their links are missing:** 64 517 of the 146 660 weapon and armor rows (44 %) had no link at
   reading. Their suffix is unknown, so they count toward the base key only. Whether a re-read after
   the events gets more links is for M2 (bounded, on the rows already listed).
-- **Exactly one bonus ID or none:** 0 ids on 44 803 gear rows, 1 id on 37 340, never 2 or more;
-  only weapons and armor carry one (0 rows of another class, over every row). 85 distinct bonus IDs,
+- **Exactly one bonus ID or none, on the links that could be read:** 0 ids on 44 803 gear rows, 1 id
+  on 37 340, never 2 or more (the 82 143 weapon and armor rows with a link). The audit tried every
+  row's link and got 97 978 nil; of the links it could read, only weapons and armor carried a bonus
+  ID. That supports reading links for those two classes only, but says nothing about the rows
+  without a link (Codex on #10). 85 distinct bonus IDs,
   12688-13178: the suffixes are 12718-12761 and 12905-12920 (1 to 1 711 rows each), the rest a few
   rows each. Their links also carry a modifier (`1:28:<n>`) that isn't a bonus ID.
 - **Keys:** 7 230 base + 17 948 suffix = 25 178. 0 over 37 bits.
@@ -112,19 +117,25 @@ Every step's numbers are in `GlassHouseProbeDB.result` and `.mem`; the record is
 - **Across a full exit and relaunch: exact.** 2^53−1, a packed price, a sentinel inside the prices
   table, a sampled entry and the count (25 178 entries for 25 178 saved), all read back by a fresh
   client.
-- **Load time after the relaunch: 24.8 ms with the 25 178 prices.** Empty, after `/reload`s: 12.2
-  and 13.1 ms (the probe's file holds a 4 000-line log). So the prices add about 12 ms to a load.
+- **Load times, each in its own mode:** 24.8 ms with the 25 178 prices after a full exit and relaunch
+  (run #940). With the 25 290 prices after a `/reload`: 31.2 and 30.4 ms (runs #936, #937). Empty
+  after a `/reload`: 12.2 and 13.1 ms (the probe's file holds a 4 000-line log). The populated
+  `/reload` against the empty `/reload` suggests about 18 ms for the prices; the restart has no empty
+  counterpart yet (run #940 stopped before its empty step), so the prices' cost on a cold load is
+  still open (Codex on #10).
 
 **What this changes in the plan**
 - The suffix key needs no code table: `itemID + 2^20 * bonusID` (bonus IDs < 2^14, itemIDs < 2^20).
   A link with two or more bonus IDs (never seen) counts toward the base key only.
-- Every row's price counts toward its base key, complete or not. A suffix key needs the row's link.
+- Every row with a positive buyout counts toward its base key, complete or not. A suffix key needs
+  the row's link.
 
 ## Still open
 
 | Question | Measured by | Gates |
 |---|---|---|
 | Links re-read after the events stop | M2's scan (its own count) | suffix prices for 44 % of gear rows |
+| The prices' cost on a cold load (empty vs populated, both after a full exit) | `scan`'s last steps, or M2's in-game check | none: 25-31 ms in all is fine either way |
 | Market across server fields | `market` from the other PvE server | every shared feature (M3-M5) |
 | Market across factions | `market` from the other faction | the partition id (faction in or out) |
 | Whisper across rulesets / factions | `whisper` | M4 whisper replies |

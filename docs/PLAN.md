@@ -97,8 +97,9 @@ simple claim exchange (F3).
   provenance cost nothing per key. A slot is freed only at refcount 0 and is never a wire cursor.
 - `gen[partition]`: local change generation, +1 per committed scan or accepted import batch.
 - Key = `itemID + 2^20 * bonusID` (0 for base); itemID < 2^20 checked at ingestion. Measured
-  (`docs/FOREVER-PROBE.md`, run #939): a weapon or armor link carries exactly one bonus ID or none,
-  12688-13178, so the bonus ID is the suffix code and no code table is kept. A link with two or more
+  (`docs/FOREVER-PROBE.md`, run #939): every weapon or armor link that could be read carried
+  exactly one bonus ID or none, 12688-13178, so the bonus ID is the suffix code and no code table is
+  kept. A link with two or more
   (never seen) counts toward the base key only. A suffix listing updates **both** its exact key and
   the base key (all-variants minimum). An exact link with no exact price shows the base price
   labelled "any variant".
@@ -113,13 +114,13 @@ simple claim exchange (F3).
 - Read under a **time budget** (start 2 ms/frame, check `debugprofilestop()` every 32 rows, plus a
   row ceiling); locals only; skip count 0 / buyout 0; unit = `ceil(buyout / count)`.
 - Suffix detection: `C_Item.GetItemInfoInstant(itemID)` class cached per itemID; the link is read
-  only for weapon/armor rows (measured: no other class carries a bonus ID).
+  only for weapon/armor rows (measured: no readable link of another class carried a bonus ID).
 - Measured (run #939): the first `REPLICATE_ITEM_LIST_UPDATE`, ~23 s after the call, carries every
   row (341 057); ~165 000 more follow over ~2 minutes with the count unchanged. Read at the first and
   unregister. The read takes ~40 s at 2 ms a frame (66 rows/ms).
 - Staging: one numeric min per key (no per-listing tables, closures or link cache). Measured: a
-  row without all its info (29 %) still has its final count and buyout, so it counts toward its base
-  key at once; 44 % of gear rows have no link at reading, so their suffix is unknown and only the
+  row without all its info (29 %) has a positive count and buyout at reading, unchanged at a recount
+  after the events, so it counts toward its base key at once; 44 % of gear rows have no link at reading, so their suffix is unknown and only the
   base key gets them. A bounded re-read of those rows' links after the events stop is M2's to
   measure; unresolved rows are reported.
 - **Acquisition is cancellable, commit is not** (F6). Abort during acquisition (AH closed, timeout)
