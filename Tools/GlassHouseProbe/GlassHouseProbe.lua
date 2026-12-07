@@ -1,0 +1,691 @@
+-- GlassHouseProbe: Glass House's milestone-1 measurements (#1, docs/PLAN.md).
+-- A ForeverProbe module (/fp house): lines go to the /fp console and this
+-- module's saved log, never to chat.
+--
+--   /fp steps house scan     the full scan: rows, timing, suffix links, memory, the cooldown,
+--                            what survives the auction house closing, a saved packed table and
+--                            the 37-bit boundary across a /reload
+--   /fp steps house market   is an auction posted on another server / faction in this scan?
+--   /fp steps house whisper  does a whisper from another ruleset / faction arrive?
+--   /fp steps house guild    the guild's server fields, and a cross-server invite
+--
+-- Other players' names and messages are never saved: owners and senders are kept as
+-- shapes, except a whisper that carries the test word, which is the owner's own.
+
+local ADDON, NS = ...
+local MAX_LOG = 4000
+local FILE_T = debugprofilestop and debugprofilestop() or 0   -- before the SavedVariables load
+
+local Probe = ForeverProbe:Module("GlassHouseProbe", { api = 1, cmd = "house" })
+local function say(msg) Probe:Say(msg) end
+
+local function global(name) return rawget(_G, name) end
+local function secret(v)
+    local f = global("issecretvalue")
+    return f and f(v) and true or false
+end
+local function plain(v) if secret(v) then return nil end return v end
+local function num(v) v = plain(v); return type(v) == "number" and v or nil end
+
+local DB   -- GlassHouseProbeDB, bound at our ADDON_LOADED
+
+--------------------------------------------------------------------------------
+-- Who and where: the ruleset (porting guide, "Grouping"), the faction, and the
+-- GUID's server field as a measurement only (Glass House never keys by it).
+--------------------------------------------------------------------------------
+
+local RULES = { { "HardcoreRuleset", 10 }, { "RPRuleset", 214 }, { "PvPRuleset", 213 } }
+
+local function ruleset()
+    local CG = global("C_GameRules")
+    local fn = type(CG) == "table" and CG.IsGameRuleActive
+    if type(fn) ~= "function" then return nil, "no C_GameRules.IsGameRuleActive" end
+    local Enum_ = global("Enum")
+    local on = {}
+    for _, r in ipairs(RULES) do
+        local id = type(Enum_) == "table" and type(Enum_.GameRule) == "table" and Enum_.GameRule[r[1]] or r[2]
+        local ok, v = pcall(fn, id)
+        if not ok or secret(v) or type(v) ~= "boolean" then return nil, r[1] .. " unreadable" end
+        on[r[1]] = v
+    end
+    if on.HardcoreRuleset then return "Hardcore" end
+    if on.RPRuleset and on.PvPRuleset then return "RP-PvP" end
+    if on.RPRuleset then return "RP" end
+    if on.PvPRuleset then return "PvP" end
+    return "PvE"
+end
+
+local function serverField(guid)
+    guid = plain(guid)
+    return type(guid) == "string" and guid:match("^Player%-(%d+)%-") or nil
+end
+
+local function whoAmI()
+    local rs, why = ruleset()
+    local faction = plain(UnitFactionGroup("player"))
+    return {
+        name = plain(UnitName("player")),
+        ruleset = rs or ("unknown: " .. tostring(why)),
+        faction = faction,
+        server = serverField(UnitGUID("player")),
+    }
+end
+
+local function whoLine(w)
+    return string.format("%s, %s %s, server field %s", tostring(w.name), tostring(w.ruleset),
+        tostring(w.faction), tostring(w.server))
+end
+
+--------------------------------------------------------------------------------
+-- Memory (MailProbe's #82 reading): this module's KB and the whole Lua heap,
+-- as is, then after a full collection. Readings are taken at phase boundaries,
+-- never inside a timed slice.
+--------------------------------------------------------------------------------
+
+local function memRead()
+    local update, usage = global("UpdateAddOnMemoryUsage"), global("GetAddOnMemoryUsage")
+    if type(update) ~= "function" or type(usage) ~= "function" then error("no addon memory API") end
+    update()
+    local ok, kb = pcall(usage, ADDON)
+    return { kb = ok and num(kb) or nil, total = num(collectgarbage("count")), at = GetTime() }
+end
+
+local function kb(v) return type(v) == "number" and string.format("%.0f KB", v) or "?" end
+
+-- Read, collect, read again; saved under DB.mem[label] for the record.
+local function memPair(label)
+    local before = memRead()
+    collectgarbage("collect")
+    local after = memRead()
+    local line = string.format("M %s: probe %s as is, %s held; all Lua %s as is, %s held", label,
+        kb(before.kb), kb(after.kb), kb(before.total), kb(after.total))
+    say(line)
+    if DB then
+        DB.mem = DB.mem or {}
+        DB.mem[#DB.mem + 1] = { label = label, asis = before.kb, held = after.kb, totalAsis = before.total,
+            totalHeld = after.total, at = time() }
+    end
+    return before, after, line
+end
+
+--------------------------------------------------------------------------------
+-- The pure part: item links, keys, packing. No client API (tests call them).
+--------------------------------------------------------------------------------
+
+-- The bonus IDs of an item link: "item:<id>:" then 11 fields, then the count of
+-- bonus IDs, then the IDs (the field order Auctionator's Forever fallback
+-- rebuilds, DBKeyFromLink.lua). Returns a list (maybe empty), or nil for no link.
+local function bonusIDs(link)
+    if type(link) ~= "string" then return nil end
+    local s = link:match("item:([%-%d:]*)")
+    if not s then return nil end
+    local f, i = {}, 0
+    for v in (s .. ":"):gmatch("([^:]*):") do i = i + 1; f[i] = v end
+    local n = tonumber(f[13] or "") or 0
+    local ids = {}
+    for k = 1, n do
+        local v = tonumber(f[13 + k] or "")
+        if v then ids[#ids + 1] = v end
+    end
+    return ids
+end
+
+-- The packed price: copper in the high 37 bits, a batch slot in the low 16.
+local MAX_COPPER = 2 ^ 37 - 1
+local function pack(copper, slot)
+    if type(copper) ~= "number" or copper < 0 or copper > MAX_COPPER or copper % 1 ~= 0 then return nil end
+    return copper * 65536 + slot
+end
+local function unpack_(v) local slot = v % 65536; return (v - slot) / 65536, slot end
+
+-- A suffix key: itemID + 2^20 * code, 0 for the base item.
+local function key(itemID, code) return itemID + 1048576 * (code or 0) end
+
+local function percentile(list, p)
+    if #list == 0 then return nil end
+    local s = {}
+    for i, v in ipairs(list) do s[i] = v end
+    table.sort(s)
+    return s[math.max(1, math.ceil(#s * p))]
+end
+
+--------------------------------------------------------------------------------
+-- The auction house and the scan.
+--------------------------------------------------------------------------------
+
+local BUDGET_MS, CHECK_ROWS = 2, 32         -- docs/PLAN.md "Scan": 2 ms a frame, the clock read every 32 rows
+local MARK_COPPER = 7777                    -- the market test's buyout ends in 77s 77c
+local WEAPON, ARMOR = 2, 4
+
+local ah = { open = false }
+local S = { phase = "idle" }                -- the scan in progress
+local classOf = {}                          -- itemID -> classID, GetItemInfoInstant cached
+
+local events = CreateFrame("Frame")
+local reader = CreateFrame("Frame")
+
+local function AH() return global("C_AuctionHouse") end
+
+local function itemClass(itemID)
+    local c = classOf[itemID]
+    if c ~= nil then return c or nil end
+    local CI = global("C_Item")
+    local fn = type(CI) == "table" and CI.GetItemInfoInstant
+    local cls = false
+    if type(fn) == "function" then
+        local ok, _, _, _, _, _, classID = pcall(fn, itemID)
+        if ok and num(classID) then cls = classID end
+    end
+    classOf[itemID] = cls
+    return cls or nil
+end
+
+local function newScan(mode)
+    S = {
+        mode = mode, phase = "idle", events = 0, eventTimes = {},
+        rows = 0, i = 0, frameMs = {}, min = {},
+        noItem = 0, noBuyout = 0, notAll = {}, owners = 0, byClass = {},
+        linkRows = 0, linkNil = 0, suffixRows = 0, bonusLists = {}, bonusCount = {}, bonusIDs = {},
+        samples = {}, codes = {}, nextCode = 0, marks = {},
+    }
+end
+newScan("scan")
+
+-- ReplicateItems, then REPLICATE_ITEM_LIST_UPDATE. Every event is counted with
+-- its time since the call, so a second call (the cooldown test) shows too.
+local function replicate()
+    local A = AH()
+    if type(A) ~= "table" or type(A.ReplicateItems) ~= "function" then error("no C_AuctionHouse.ReplicateItems") end
+    S.calls = (S.calls or 0) + 1
+    S.callT = debugprofilestop()
+    S.callAt = GetTime()
+    S.phase = "waiting"
+    local ok, err = pcall(A.ReplicateItems)
+    if not ok then S.phase = "failed"; error(err, 0) end
+    say(string.format("SCAN ReplicateItems called (call %d, the auction house %s)", S.calls,
+        ah.open and "open" or "closed"))
+    return "called"
+end
+
+local function onReplicate()
+    local ms = S.callT and (debugprofilestop() - S.callT) or nil
+    S.events = S.events + 1
+    S.eventTimes[#S.eventTimes + 1] = ms
+    local A = AH()
+    local n = A and A.GetNumReplicateItems and num(A.GetNumReplicateItems())
+    S.n = n
+    if S.phase == "waiting" then S.phase = "ready" end
+    say(string.format("SCAN REPLICATE_ITEM_LIST_UPDATE #%d after %s ms: %s rows", S.events,
+        ms and string.format("%.0f", ms) or "?", tostring(n)))
+end
+
+-- The return shapes of GetReplicateItemInfo for the first rows (positions and
+-- types, never other players' names).
+local function rowShapes(count)
+    local A, out = AH(), {}
+    for i = 0, math.min(count, (S.n or 0)) - 1 do
+        local t = Probe.Pack(A.GetReplicateItemInfo(i))
+        local parts = {}
+        for p = 1, t.n do parts[p] = p .. "=" .. Probe.Shape(t[p]) end
+        out[#out + 1] = "row " .. i .. " (" .. t.n .. " values): " .. table.concat(parts, " ")
+    end
+    return out
+end
+
+-- One row of the reading pass (the addon's own work, docs/PLAN.md "Scan").
+local function readRow(A, i)
+    local _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, ownerFull, _, itemID, hasAll =
+        A.GetReplicateItemInfo(i)
+    S.rows = S.rows + 1
+    itemID, count, buyout = num(itemID), num(count), num(buyout)
+    if plain(owner) or plain(ownerFull) then S.owners = S.owners + 1 end
+    if not itemID then S.noItem = S.noItem + 1; return end
+    if hasAll == false then S.notAll[#S.notAll + 1] = i end
+    if not count or count <= 0 or not buyout or buyout <= 0 then S.noBuyout = S.noBuyout + 1; return end
+    local unit = math.ceil(buyout / count)
+    if count == 1 and buyout % 10000 == MARK_COPPER and #S.marks < 50 then
+        S.marks[#S.marks + 1] = { itemID = itemID, buyout = buyout, ownerShape = Probe.Shape(plain(ownerFull) or plain(owner)) }
+    end
+    if S.mode ~= "scan" then return end
+    local old = S.min[itemID]
+    if not old or unit < old then S.min[itemID] = unit end
+    local cls = itemClass(itemID)
+    S.byClass[cls or "?"] = (S.byClass[cls or "?"] or 0) + 1
+    if cls == WEAPON or cls == ARMOR then
+        S.linkRows = S.linkRows + 1
+        local ids = bonusIDs(plain(A.GetReplicateItemLink(i)))
+        if not ids then S.linkNil = S.linkNil + 1; return end
+        if #ids > 0 then
+            S.suffixRows = S.suffixRows + 1
+            local list = table.concat(ids, ",")
+            local code = S.codes[list]
+            if not code then S.nextCode = S.nextCode + 1; code = S.nextCode; S.codes[list] = code end
+            local k = key(itemID, code)
+            local o = S.min[k]
+            if not o or unit < o then S.min[k] = unit end
+        end
+        S.bonusCount[#ids] = (S.bonusCount[#ids] or 0) + 1
+    end
+end
+
+-- The audit pass: every row's link, to check that only weapons and armor carry
+-- bonus IDs (so the scan reads links for those classes only).
+local function auditRow(A, i)
+    local itemID = num(select(17, A.GetReplicateItemInfo(i)))
+    S.audited = (S.audited or 0) + 1
+    if not itemID then return end
+    local ids = bonusIDs(plain(A.GetReplicateItemLink(i)))
+    if not ids then S.auditNil = (S.auditNil or 0) + 1; return end
+    if #ids == 0 then return end
+    local cls = itemClass(itemID)
+    local tag = (cls == WEAPON or cls == ARMOR) and "gear" or ("class " .. tostring(cls))
+    S.auditBonus = S.auditBonus or {}
+    S.auditBonus[tag] = (S.auditBonus[tag] or 0) + 1
+    for _, id in ipairs(ids) do S.bonusIDs[id] = (S.bonusIDs[id] or 0) + 1 end
+    if #S.samples < 40 then
+        local link = plain(A.GetReplicateItemLink(i))
+        S.samples[#S.samples + 1] = tag .. " " .. tostring(link and link:match("item:[%-%d:]*"))
+    end
+end
+
+local function summary()
+    local base, suffix = 0, 0
+    for k in pairs(S.min) do if k < 1048576 then base = base + 1 else suffix = suffix + 1 end end
+    S.baseKeys, S.suffixKeys = base, suffix
+    return base, suffix
+end
+
+local function stopReading() reader:SetScript("OnUpdate", nil) end
+
+-- A pass over rows 0..n-1, rowFn per row, 2 ms a frame, the clock checked every
+-- 32 rows; frame times kept for p95 / max.
+local function pass(name, rowFn, onDone)
+    local A = AH()
+    if not (S.n and S.n > 0) then error("no rows to read (scan first)") end
+    S[name] = { i = 0, frameMs = {}, t0 = GetTime() }
+    local P = S[name]
+    S.phase = name
+    reader:SetScript("OnUpdate", function()
+        if S.phase ~= name then return stopReading() end
+        local t0 = debugprofilestop()
+        local i, n = P.i, S.n
+        while i < n do
+            local stop = math.min(n, i + CHECK_ROWS)
+            while i < stop do rowFn(A, i); i = i + 1 end
+            if debugprofilestop() - t0 >= BUDGET_MS then break end
+        end
+        P.i = i
+        P.frameMs[#P.frameMs + 1] = debugprofilestop() - t0
+        if i >= n then
+            stopReading()
+            local work = 0
+            for _, ms in ipairs(P.frameMs) do work = work + ms end
+            P.workMs, P.frames, P.wallS = work, #P.frameMs, GetTime() - P.t0
+            P.p95, P.max = percentile(P.frameMs, 0.95), percentile(P.frameMs, 1)
+            S.phase = name .. " done"
+            say(string.format("SCAN %s: %d rows in %d frames, %.0f ms of work (%.1f rows/ms), %.1f s wall; "
+                .. "frame p95 %.2f ms, max %.2f ms", name, n, P.frames, work, n / math.max(work, 0.001), P.wallS,
+                P.p95 or -1, P.max or -1))
+            if onDone then onDone() end
+        end
+    end)
+end
+
+local function readDone()
+    local base, suffix = summary()
+    local cls = {}
+    for c, n in pairs(S.byClass) do cls[#cls + 1] = tostring(c) .. "=" .. n end
+    table.sort(cls)
+    local bc = {}
+    for n, c in pairs(S.bonusCount) do bc[#bc + 1] = n .. " ids: " .. c end
+    table.sort(bc)
+    say(string.format("SCAN rows %d: no item %d, no buyout %d, not all info %d, owner readable %d", S.rows, S.noItem,
+        S.noBuyout, #S.notAll, S.owners))
+    say(string.format("SCAN keys: %d base, %d suffix; weapon/armor rows %d (link nil %d, with bonus IDs %d); "
+        .. "classes %s; bonus counts %s", base, suffix, S.linkRows, S.linkNil, S.suffixRows, table.concat(cls, " "),
+        table.concat(bc, ", ")))
+end
+
+-- Rows that came without all their info: ask for their items, read them again.
+local function retryNotAll(onDone)
+    local CI = global("C_Item")
+    local req = type(CI) == "table" and CI.RequestLoadItemDataByID
+    local asked = {}
+    for _, i in ipairs(S.notAll) do
+        local itemID = num(select(17, AH().GetReplicateItemInfo(i)))
+        if itemID and not asked[itemID] and type(req) == "function" then
+            asked[itemID] = true
+            pcall(req, itemID)
+        end
+    end
+    S.phase = "retry"
+    C_Timer.After(2, function()
+        local still = 0
+        for _, i in ipairs(S.notAll) do
+            if select(18, AH().GetReplicateItemInfo(i)) == false then still = still + 1 end
+        end
+        S.retryStill = still
+        S.phase = "retry done"
+        say(string.format("SCAN not-all-info rows: %d, still %d after asking for their items and 2 s", #S.notAll, still))
+        if onDone then onDone() end
+    end)
+end
+
+-- The packed table docs/PLAN.md chose, built from the staged minima, measured
+-- with and without the staging beside it.
+local function buildPacked()
+    local packed, n, over = {}, 0, 0
+    for k, unit in pairs(S.min) do
+        local v = pack(unit, 1)
+        if v then packed[k] = v; n = n + 1 else over = over + 1 end
+    end
+    S.packed, S.packedKeys, S.overflow = packed, n, over
+    local _, withStaging = memPair("packed table + staging (" .. n .. " keys)")
+    S.min = {}
+    local _, alone = memPair("packed table alone")
+    S.memPacked = { withStaging = withStaging.kb, alone = alone.kb }
+    return n, over, withStaging.kb, alone.kb
+end
+
+events:SetScript("OnEvent", function(_, event, ...)
+    if event == "AUCTION_HOUSE_SHOW" then
+        ah.open = true
+    elseif event == "AUCTION_HOUSE_CLOSED" then
+        ah.open = false
+        if S.phase == "read" or S.phase == "audit" then
+            S.closedDuring = S.phase
+            say("SCAN the auction house closed during the " .. S.phase .. " pass (it goes on, to see if rows stay readable)")
+        end
+    elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
+        onReplicate()
+    end
+end)
+
+--------------------------------------------------------------------------------
+-- Saved prices and the boundary (F4): written before a /reload, read after it.
+--------------------------------------------------------------------------------
+
+-- The packed maximum, MAX_COPPER * 65536 + 65535, is 2^53 - 1 itself; the
+-- second value is an ordinary large price with an odd slot.
+local BOUNDARY = { max53 = 2 ^ 53 - 1, mid = 98765432109 * 65536 + 4321 }
+
+local function savePrices()
+    if not S.packed then error("no packed table (run the scan first)") end
+    DB.prices, DB.pricesKeys, DB.pricesAt = S.packed, S.packedKeys, time()
+    DB.boundary = { max53 = BOUNDARY.max53, mid = BOUNDARY.mid }
+    S.packed = nil
+    say(string.format("SAVE %d packed prices and the boundary values go to disk at the /reload", DB.pricesKeys))
+    return DB.pricesKeys
+end
+
+local function checkBoundary()
+    local b = DB.boundary
+    if type(b) ~= "table" then return false, "no boundary saved" end
+    local okA, okB = b.max53 == BOUNDARY.max53, b.mid == BOUNDARY.mid
+    local c, slot = unpack_(type(b.mid) == "number" and b.mid or 0)
+    return okA and okB, string.format("2^53-1 %s; a packed price %s (copper %.0f, slot %d)",
+        okA and "exact" or "CHANGED", okB and "exact" or "CHANGED", c, slot)
+end
+
+local function loadLine()
+    local L = DB.loadsLog and DB.loadsLog[#DB.loadsLog]
+    if not L then return "no load recorded" end
+    return string.format("load %d: SavedVariables read in %.1f ms with %s prices", L.n, L.ms, tostring(L.keys))
+end
+
+--------------------------------------------------------------------------------
+-- Commands
+--------------------------------------------------------------------------------
+
+Probe:Command("state", function()
+    say("WHO " .. whoLine(whoAmI()))
+    say("AH " .. (ah.open and "open" or "closed") .. ", scan phase " .. tostring(S.phase) .. ", rows " .. tostring(S.n))
+    say(loadLine())
+    memPair("now")
+end, "who and where, the scan's phase, memory now")
+
+Probe:Command("forget", function()
+    DB.prices, DB.pricesKeys, DB.pricesAt, DB.boundary = nil, nil, nil, nil
+    say("saved prices forgotten (the file shrinks at the next /reload)")
+end, "drop the saved packed prices")
+
+Probe:Command("clear", function() Probe:ClearLog(); say("log cleared") end, "empty the saved log")
+
+--------------------------------------------------------------------------------
+-- Procedures
+--------------------------------------------------------------------------------
+
+local function waitFor(phase, label)
+    return function()
+        if S.phase == phase then return true end
+        if S.phase == "failed" then return false, "failed: see /fp" end
+        return false, label .. " (" .. tostring(S.phase) .. ")"
+    end
+end
+
+Probe:Steps("scan", {
+    title = "#1: the full scan and its memory",
+    { text = "Stand next to an auctioneer, with the auction house closed. This measures Glass House's scan: "
+        .. "the rows, the time, the links, and the memory (the game may hitch at each reading).",
+        auto = true, run = function()
+            newScan("scan")
+            DB.mem = {}
+            local w = whoAmI()
+            say("WHO " .. whoLine(w))
+            return whoLine(w)
+        end },
+    { text = "Open the auction house.", event = "AUCTION_HOUSE_SHOW" },
+    { text = "Reading memory before the scan.", auto = true, run = function()
+            return select(3, memPair("before the scan"))
+        end },
+    { text = "Press Scan: one full ReplicateItems.", button = "Scan", run = replicate },
+    { text = "Waiting for the server's answer (REPLICATE_ITEM_LIST_UPDATE).", timeout = 180,
+        wait = waitFor("ready", "waiting"),
+        check = function() return (S.n or 0) > 0, tostring(S.n) .. " rows" end },
+    { text = "Reading every row, 2 ms a frame, as Glass House will.", auto = true, run = function()
+            S.shapes = rowShapes(3)
+            for _, l in ipairs(S.shapes) do say("SCAN " .. l) end
+            pass("read", readRow, readDone)
+            return "reading " .. tostring(S.n) .. " rows"
+        end },
+    { text = "Reading... (the game keeps running; nothing to do).", timeout = 600,
+        wait = waitFor("read done", "reading"),
+        check = function()
+            local P = S.read
+            return P and P.i == S.n, P and string.format("%d rows, p95 %.2f ms, max %.2f ms", P.i, P.p95 or -1,
+                P.max or -1)
+        end },
+    { text = "Memory with the scan staged.", auto = true, run = function()
+            return select(3, memPair("scan staged (" .. tostring(S.baseKeys) .. " base + " .. tostring(S.suffixKeys)
+                .. " suffix keys)"))
+        end },
+    { text = "Checking every row's link: which items carry bonus IDs.", auto = true, run = function()
+            pass("audit", auditRow, function()
+                local parts = {}
+                for tag, n in pairs(S.auditBonus or {}) do parts[#parts + 1] = tag .. "=" .. n end
+                table.sort(parts)
+                local ids = {}
+                for id, n in pairs(S.bonusIDs) do ids[#ids + 1] = id .. "x" .. n end
+                table.sort(ids)
+                say("SCAN rows with bonus IDs by class: " .. table.concat(parts, " ") .. "; links nil " ..
+                    tostring(S.auditNil or 0))
+                say("SCAN distinct bonus IDs (" .. #ids .. "): " .. table.concat(ids, " ", 1, math.min(#ids, 120)))
+                for _, s in ipairs(S.samples) do say("SCAN link " .. s) end
+            end)
+            return "checking"
+        end },
+    { text = "Checking links...", timeout = 900, wait = waitFor("audit done", "checking"),
+        check = function()
+            local other = 0
+            for tag, n in pairs(S.auditBonus or {}) do if tag ~= "gear" then other = other + n end end
+            return other == 0, other .. " non-gear rows with bonus IDs"
+        end },
+    { text = "Asking for the items of rows that came without all their info, then reading them again (2 s).",
+        auto = true, run = function() retryNotAll(); return #S.notAll .. " rows" end },
+    { text = "Waiting 2 s...", timeout = 30, wait = waitFor("retry done", "retrying"),
+        check = function() return true, string.format("%d rows, %s still incomplete", #S.notAll, tostring(S.retryStill)) end },
+    { text = "Building the packed price table (one number per item) and reading memory.", auto = true, run = function()
+            local n, over, withS, alone = buildPacked()
+            return string.format("%d keys (%d over 37 bits); %s with staging, %s alone", n, over, kb(withS), kb(alone))
+        end },
+    { text = "Press Scan again right away: is there a cooldown?", button = "Scan again", run = function()
+            S.phase = "waiting"
+            return replicate()
+        end },
+    { text = "Waiting up to 60 s for a second answer. No answer is a result too.", timeout = 120,
+        wait = function()
+            if S.phase == "ready" then return true, "answered" end
+            local waited = GetTime() - (S.callAt or GetTime())
+            if waited >= 60 then return true, "no answer in 60 s" end
+            return false, string.format("%d s", waited)
+        end,
+        check = function() return true, string.format("%d events in all, %s rows now", S.events, tostring(S.n)) end },
+    { text = "Close the auction house.", event = "AUCTION_HOUSE_CLOSED" },
+    { text = "With the auction house closed: are the rows still there?", auto = true, run = function()
+            local A = AH()
+            local n = A and num(A.GetNumReplicateItems())
+            local first = (n and n > 0) and Probe.Pack(A.GetReplicateItemInfo(0)) or { n = 0 }
+            local line = string.format("after close: %s rows; row 0 itemID %s", tostring(n), Probe.Show(first[17]))
+            say("SCAN " .. line)
+            return line
+        end },
+    { text = "Saving the packed table and two boundary numbers, for the /reload.", auto = true, run = savePrices },
+    { text = "Type /reload: the saved prices are written, then read back.", reload = true },
+    { text = "After the /reload: load time, memory with the prices loaded, the boundary.", auto = true, run = function()
+            local _, _, line = memPair("after /reload, " .. tostring(DB.pricesKeys) .. " prices loaded")
+            return loadLine() .. "; " .. line
+        end,
+        check = checkBoundary },
+    { text = "Forgetting the saved prices, for an empty comparison.", auto = true, run = function()
+            DB.prices, DB.pricesKeys = nil, nil
+            return "forgotten"
+        end },
+    { text = "Type /reload once more: the same, empty.", reload = true },
+    { text = "After the empty /reload.", auto = true, run = function()
+            local _, _, line = memPair("after /reload, empty")
+            return loadLine() .. "; " .. line
+        end },
+})
+
+-- The market test (F1): an auction posted by another character, found here?
+local function marksLine()
+    local parts = {}
+    for _, m in ipairs(S.marks) do
+        parts[#parts + 1] = string.format("item %d at %dg %ds %dc (owner %s)", m.itemID, math.floor(m.buyout / 10000),
+            math.floor(m.buyout / 100) % 100, m.buyout % 100, m.ownerShape)
+    end
+    return #S.marks .. " auctions at ..77s 77c: " .. table.concat(parts, "; ")
+end
+
+Probe:Steps("market", {
+    title = "#1: does this auction house show another server's or faction's auction?",
+    { text = "This character watches. Note who it is.", auto = true, run = function()
+            newScan("market")
+            local w = whoAmI()
+            say("MARKET watcher " .. whoLine(w))
+            return whoLine(w)
+        end },
+    { text = "On your OTHER character (your other PvE server, or the other faction): post ONE auction, quantity 1, "
+        .. "with a buyout ending in 77 silver 77 copper (for example 1g 77s 77c).\n"
+        .. "Type in the Note: that character (server, faction), the item and the price. Then come back here and press Next." },
+    { text = "On this character, open the auction house.", event = "AUCTION_HOUSE_SHOW" },
+    { text = "Press Scan.", button = "Scan", run = replicate },
+    { text = "Waiting for the server's answer. A scan less than 15 minutes ago may get none: then Stop, "
+        .. "wait, and start again.", timeout = 180, wait = waitFor("ready", "waiting") },
+    { text = "Looking for auctions at ..77s 77c.", auto = true, run = function()
+            pass("read", readRow, function() say("MARKET " .. marksLine()) end)
+            return "reading"
+        end },
+    { text = "Reading...", timeout = 600, wait = waitFor("read done", "reading"),
+        check = function() return true, marksLine() end },
+    { text = "Is your auction in the list (the step above, or /fp)?", ask = true },
+})
+
+-- The whisper test (F1): from another ruleset or faction, does it arrive?
+local WHISPER_WORD = "ghtest"
+local whisper = { armed = false }
+local whisperFrame = CreateFrame("Frame")
+whisperFrame:SetScript("OnEvent", function(_, _, text, sender, ...)
+    if not whisper.armed then return end
+    text, sender = plain(text), plain(sender)
+    if type(text) ~= "string" or not text:lower():find(WHISPER_WORD, 1, true) then return end
+    local guid = plain(select(10, ...))
+    whisper.got = { sender = sender, server = serverField(guid), at = GetTime() }
+    say(string.format("WHISPER %s arrived from %s (server field %s)", WHISPER_WORD, tostring(sender),
+        tostring(whisper.got.server)))
+end)
+
+Probe:Steps("whisper", {
+    title = "#1: does a whisper from another ruleset or faction arrive?",
+    { text = "This character listens for the word " .. WHISPER_WORD .. ".", auto = true, run = function()
+            whisper.got = nil
+            whisper.armed = true
+            Probe:RegisterEvents(whisperFrame, { "CHAT_MSG_WHISPER" })
+            local w = whoAmI()
+            say("WHISPER listener " .. whoLine(w))
+            return whoLine(w)
+        end },
+    { text = "From your character on ANOTHER ruleset (or the other faction), whisper this character: "
+        .. WHISPER_WORD .. "\nType in the Note which character sent it (ruleset, faction). The step ends when it "
+        .. "arrives, or after 5 minutes.", timeout = 300,
+        wait = function() if whisper.got then return true end return false, "listening" end,
+        leave = function()
+            whisper.armed = false
+            whisperFrame:UnregisterAllEvents()
+        end },
+    { text = "Did the sender see an error (such as 'No player named ... is currently playing')?", ask = true },
+})
+
+-- The guild test (F1): the roster's server fields (counts only), and an invite.
+Probe:Steps("guild", {
+    title = "#1: is a guild confined to one server?",
+    { text = "Counting this guild's members per server field (no names kept).", auto = true, run = function()
+            local total = num(GetNumGuildMembers())
+            if not total or total == 0 then return "not in a guild, or the roster isn't loaded" end
+            local counts, read = {}, 0
+            for i = 1, total do
+                local guid = select(17, GetGuildRosterInfo(i))
+                local f = serverField(guid)
+                if f then counts[f] = (counts[f] or 0) + 1; read = read + 1 end
+            end
+            local parts = {}
+            for f, n in pairs(counts) do parts[#parts + 1] = f .. "=" .. n end
+            table.sort(parts)
+            local line = string.format("%d members, %d read; server fields %s; me %s", total, read,
+                table.concat(parts, " "), tostring(serverField(UnitGUID("player"))))
+            say("GUILD " .. line)
+            return line
+        end },
+    { text = "Invite your character on your OTHER PvE server to this guild (/ginvite Name). "
+        .. "Type in the Note what the game said.\nDid the invite reach that character?", ask = true },
+    { text = "Now invite a character of the other faction, the same way. Did the invite reach it?", ask = true },
+})
+
+--------------------------------------------------------------------------------
+-- Boot
+--------------------------------------------------------------------------------
+
+local boot = CreateFrame("Frame")
+Probe:RegisterEvents(boot, { "ADDON_LOADED" })
+boot:SetScript("OnEvent", function(_, _, name)
+    if name ~= ADDON then return end
+    local ms = debugprofilestop() - FILE_T   -- this module's SavedVariables were read in between
+    Probe:Ready()
+    if type(GlassHouseProbeDB) ~= "table" then GlassHouseProbeDB = {} end
+    DB = GlassHouseProbeDB
+    if type(DB.log) ~= "table" then DB.log = {} end
+    Probe:UseLog(DB.log, MAX_LOG)
+    DB.loads = (DB.loads or 0) + 1
+    DB.loadsLog = DB.loadsLog or {}
+    DB.loadsLog[#DB.loadsLog + 1] = { n = DB.loads, ms = ms, keys = DB.pricesKeys or 0, at = time() }
+    while #DB.loadsLog > 20 do table.remove(DB.loadsLog, 1) end
+    Probe:RegisterEvents(events, { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE" })
+    say(string.format("loaded (%d loads; SavedVariables in %.1f ms, %s prices). /fp house for the commands",
+        DB.loads, ms, tostring(DB.pricesKeys or 0)))
+end)
+
+NS._test = {
+    Probe = Probe, bonusIDs = bonusIDs, pack = pack, unpack = unpack_, key = key, percentile = percentile,
+    ruleset = ruleset, serverField = serverField, scan = function() return S end, ah = ah,
+    BOUNDARY = BOUNDARY, checkBoundary = checkBoundary, whisper = whisper,
+}

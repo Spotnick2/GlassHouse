@@ -40,7 +40,8 @@ Vanilla, API assumptions are Retail. **Its auction house is Retail's** (`C_Aucti
   `GlassHouse = GlassHouse or {}`.
 - **SavedVariables:** `GlassHouseDB`, account-wide. Its shape is `docs/PLAN.md` "Data model". Once
   released, the shape is a contract: add fields, don't repurpose them.
-- **Status:** milestone 0, the scaffold. Milestone 1 is the probe (`docs/PLAN.md` "Milestones").
+- **Status:** milestone 1, the probe (`docs/PLAN.md` "Milestones", #1): `Tools/GlassHouseProbe`,
+  its procedures and results in `docs/FOREVER-PROBE.md`.
 - **Releases:** CurseForge project **1857732** (`https://www.curseforge.com/wow/addons/glass-house`),
   built by its tag webhook; no CurseForge key lives here. The Wago project doesn't exist yet
   (owner, at release prep), so a tag's `wago` job fails until `X-Wago-ID` is in the TOC.
@@ -53,7 +54,9 @@ TOC load order: `GlassHouse.lua` (the bootstrap, last). Each milestone adds its 
   scripts behind `docs/PLAN.md` "Measured". `docs/`: plan and measurements. None of them ship
   (`.pkgmeta`).
 - `Tools/GlassHouseProbe/` (milestone 1): the developer probe, a ForeverProbe module
-  (`References\Docs\PROBES.md`), never shipped.
+  (`References\Docs\PROBES.md`), never shipped. `/fp house` for its commands, `/fp steps house
+  <scan|market|whisper|guild>` for its procedures. `tests/test_probe.lua` walks each procedure with
+  ForeverProbe's StepsDriver; it runs locally only (ForeverProbe is private, CI skips it).
 
 ## Design rules that a cold reviewer must not override
 

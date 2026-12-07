@@ -24,4 +24,4 @@ C_AddOns = {
 -- FrameXML's slash command table (ChatFrame), filled by the addon.
 SlashCmdList = {}
 
-Kit.strict({ GlassHouse = true, GlassHouseDB = true })
+Kit.strict({ GlassHouse = true, GlassHouseDB = true, GlassHouseProbeDB = true })
