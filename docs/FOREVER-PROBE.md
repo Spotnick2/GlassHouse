@@ -78,7 +78,16 @@ Every step's numbers are in `GlassHouseProbeDB.result` and `.mem`; the record is
 - **The AH's throttle events** (`AUCTION_HOUSE_THROTTLED_MESSAGE_SENT`, `..._RESPONSE_RECEIVED`,
   `..._SYSTEM_READY`) fire when the auction house opens, not for `ReplicateItems`.
 - **No owner:** positions 12-15 of `GetReplicateItemInfo` (bidder, owner, owner's full name) are nil
-  on every row. The market test finds its auction by price, which it does.
+  on every row. So the market test can only tell a posted auction by its item and buyout together;
+  whether it finds them is still open (run #661, below, couldn't be read).
+
+### Market, run #661 (2026-12-07): unreadable
+
+Watcher Kaleidria (Realm 1, server field 6796, Horde). Posted, quantity 1 at 1g 77s 77c: Deviate
+Scale (6470) from Kaleidria itself, and Long Elegant Feather (4589) from Drakuza (Realm 7, 6933,
+Horde). The probe kept only the first 50 auctions at ..77s 77c, real ones filled that cap, and
+neither posted item was among them: the result is inconclusive, not a miss. The next version saves
+every match (#11).
 
 **Reading**
 - **341 057 rows in 2 290 frames:** 5 134 ms of work, **66 rows/ms**, 39.4 s wall at 2 ms a frame;

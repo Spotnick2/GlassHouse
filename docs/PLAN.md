@@ -119,8 +119,10 @@ simple claim exchange (F3).
   row (341 057); ~165 000 more follow over ~2 minutes with the count unchanged. Read at the first and
   unregister. The read takes ~40 s at 2 ms a frame (66 rows/ms).
 - Staging: one numeric min per key (no per-listing tables, closures or link cache). Measured: a
-  row without all its info (29 %) has a positive count and buyout at reading, unchanged at a recount
-  after the events, so it counts toward its base key at once; 44 % of gear rows have no link at reading, so their suffix is unknown and only the
+  row without all its info (29 %) usually has a positive count and buyout at reading (98 818 of
+  98 830), and of 2 000 such rows sampled none had changed at a recount after the events (whether
+  they had completed by then wasn't recorded). So a row counts toward its base key at once **only
+  when its count and buyout are both positive**; 44 % of gear rows have no link at reading, so their suffix is unknown and only the
   base key gets them. A bounded re-read of those rows' links after the events stop is M2's to
   measure; unresolved rows are reported.
 - **Acquisition is cancellable, commit is not** (F6). Abort during acquisition (AH closed, timeout)
