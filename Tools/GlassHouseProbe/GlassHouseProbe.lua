@@ -708,46 +708,58 @@ Probe:Steps("scan", {
 
 -- The market test (F1): an auction posted by another character, found here?
 -- Every auction of quantity 1 at ..77s 77c, as "itemID:buyout", saved whole in
--- DB.market.marks; Glass House's session looks the posted items up there.
+-- DB.market.marks; Glass House's session looks the posted items up there. Saved only
+-- when the read has gone through every row: a partial list could pass a missing
+-- auction off as another market's (Codex on #11).
+local function saveMarks()
+    DB.market.marks, DB.market.rows, DB.market.complete = S.marks, S.n, true
+end
+
 local function marksLine()
-    if DB then DB.market = DB.market or {}; DB.market.marks = S.marks; DB.market.rows = S.rows end
-    return string.format("%d auctions at ..77s 77c in %d rows, all saved", #S.marks, S.rows)
+    return string.format("%d auctions at ..77s 77c in %d rows", #S.marks, S.n or 0)
 end
 
 Probe:Steps("market", {
     title = "#1: does this auction house show another server's or faction's auction?",
-    rev = 4,
+    rev = 5,
     { text = "This character watches. Note who it is.\nThis needs a fresh full scan, and a full scan is throttled: "
         .. "the Scan step must come 15 minutes after the last one (Auctionator's too, so leave its autoscan off).",
         auto = true, run = function()
             newScan("market")
             local w = whoAmI()
-            DB.market = { at = time(), watcher = whoLine(w) }
+            DB.market = { at = time(), watcher = whoLine(w), complete = false }
             say("MARKET watcher " .. whoLine(w))
             local line = lastScans()
             say("MARKET " .. line)
             return whoLine(w), line
         end },
-    { text = "From your other characters (the other realm, the other faction), post ONE auction each, quantity 1, "
-        .. "with a buyout ending in 77 silver 77 copper (for example 1g 77s 77c). Auctions still listed count.\n"
-        .. "Type in the Note: each character (realm, faction), its item and price. Then come back here and press Next." },
+    { text = "From each of your other characters (the other realm, the other faction), post ONE auction, quantity 1, "
+        .. "ending in 77 silver 77 copper. Each character a DIFFERENT item at a DIFFERENT gold amount (1g 77s 77c, "
+        .. "2g 77s 77c, ...): the scan shows no owner, so the item and price together are all that tell them apart. "
+        .. "Auctions still listed count.\n"
+        .. "In the Note, one line per character: name, realm, faction, item, full price. Then come back here and press Next." },
     { text = "On this character, open the auction house.", event = "AUCTION_HOUSE_SHOW" },
     { text = "Press Scan (15 minutes after the last full scan).", button = "Scan", run = replicate },
     { text = "Waiting for the server's answer. Rows held from an earlier scan don't count here: they predate your "
         .. "auction. No answer in 3 minutes means throttled: Stop, wait, and start again.", timeout = 180,
         wait = waitFor("ready", "waiting") },
     { text = "Looking for auctions at ..77s 77c.", auto = true, run = function()
-            pass("read", readRow, function() say("MARKET " .. marksLine()) end)
+            pass("read", readRow, function() saveMarks(); say("MARKET " .. marksLine() .. ", all saved") end)
             return "reading"
         end },
     { text = "Reading... Keep the auction house open: a read cut short proves nothing.", timeout = 600,
         wait = waitFor("read done", "reading"),
         check = function()
-            if S.interrupted then return false, "inconclusive: the auction house closed during the read; " .. marksLine() end
-            return true, marksLine()
+            if S.interrupted then return false, "inconclusive: the auction house closed during the read, nothing saved" end
+            if not DB.market.complete then
+                return false, string.format("inconclusive: the read stopped at row %s of %s, nothing saved",
+                    tostring(S.read and S.read.i), tostring(S.n))
+            end
+            return true, marksLine() .. ", all saved"
         end },
-    { text = "Done: every auction at ..77s 77c is saved, and Glass House's session looks your items up there "
-        .. "after a /reload. Nothing to answer here." },
+    { text = "If the step above passed, every auction at ..77s 77c is saved, and Glass House's session looks your "
+        .. "items up there after a /reload. If it failed, nothing was saved: run the procedure again. "
+        .. "Nothing to answer here." },
 })
 
 -- The whisper test (F1): from another ruleset or faction, does it arrive?
