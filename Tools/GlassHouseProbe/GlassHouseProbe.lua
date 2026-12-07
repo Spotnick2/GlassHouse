@@ -226,7 +226,9 @@ local function replicate()
     S.callT = debugprofilestop()
     S.callAt = GetTime()
     S.heldBefore = heldRows()
-    S.phase, S.stale = "waiting", nil
+    -- Stale until an answer with rows comes: a throttled call may get none (run #937),
+    -- and the rows held before it may be gone with a closed window (Codex on #11).
+    S.phase, S.stale = "waiting", "unanswered"
     local line, throttled = lastScans()
     local ok, err = pcall(A.ReplicateItems)
     if not ok then S.phase = "failed"; error(err, 0) end
@@ -277,7 +279,7 @@ local function onReplicate()
         if n < S.nMin then S.nMin = n end
         if n > S.nMax then S.nMax = n end
     end
-    if S.phase == "answered" and n > 0 then S.phase = "ready" end
+    if S.phase == "answered" and n > 0 then S.phase, S.stale = "ready", nil end
     if S.events <= 3 or S.events % 10000 == 0 or S.events == S.rowsEvent then
         say(string.format("SCAN REPLICATE_ITEM_LIST_UPDATE #%d after %s ms: %d rows%s", S.events,
             ms and string.format("%.0f", ms) or "?", n, ours and " (the first after our call)" or ""))
@@ -753,7 +755,8 @@ Probe:Steps("market", {
             -- save an empty list as complete: it needs a new Scan (Codex on #11).
             if S.stale then
                 S.interrupted, S.phase = "read", "interrupted"
-                return "no rows: the auction house closed since the scan. Go Back to the Scan step"
+                return S.stale == "unanswered" and "no answer with rows to the Scan. Go Back to the Scan step"
+                    or "no rows: the auction house closed since the scan. Go Back to the Scan step"
             end
             S.interrupted = nil
             pass("read", readRow, function() saveMarks(); say("MARKET " .. marksLine() .. ", all saved") end)

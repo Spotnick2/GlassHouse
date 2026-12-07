@@ -270,6 +270,14 @@ eq(d:Result(7).check, "FAIL", "a retry after the close fails its check")
 eq(GlassHouseProbeDB.market.complete, false, "  and saves nothing")
 eq(GlassHouseProbeDB.market.marks, nil, "  no empty list")
 check(tostring(d:Result(6).detail):find("Go Back to the Scan step", 1, true), "  it says a new Scan is needed")
+-- A new Scan with no answer (throttled, run #937), then Done: still refused (Codex on #11).
+while d:At() > 4 do d:Press("Back") end
+d:Press("Scan")
+d:Press("Done")
+ticks()
+d:Advance(1)
+eq(GlassHouseProbeDB.market.complete, false, "an unanswered Scan, then Done: nothing saved")
+check(tostring(d:Result(6).detail):find("no answer with rows", 1, true), "  it says the Scan got no answer")
 cleared = false
 -- A new Scan brings the rows back, and its read saves.
 while d:At() > 4 do d:Press("Back") end
