@@ -75,11 +75,14 @@ simple claim exchange (F3).
   other PvE server field (6796 vs 6933) and (b) the other faction. If (a) fails, markets are
   per server: stop and take it to the owner (the realm rule forbids keying by the server field).
   If (b) succeeds, drop faction from the partition id.
+  **Measured (2026-12-07, `docs/FOREVER-PROBE.md`, run #666):** (a) passes, a Realm 7 auction is in
+  a Realm 1 scan; (b) fails, the two factions see different stock on the same realm. The partition
+  id stays `ruleset:faction`.
 - Every wire message (sync, guild, claim) is `GH1|<type>|<partition>|…`; a mismatching partition is
   dropped on receive and never sent. Opt-in, guild membership and partition are re-checked at send
   time and at receive time.
 - **Each chat reply channel is gated on evidence that it stays within the final partition**
-  (ruleset, plus faction if (b) above fails). Controlled tests in the probe: whisper our character
+  (ruleset and faction, since (b) above failed). Controlled tests in the probe: whisper our character
   from a character on another ruleset, and from the other faction; try to bring a character of
   another server field / faction into the guild (or chat in its guild channel), not just a roster
   sample.
@@ -87,6 +90,17 @@ simple claim exchange (F3).
   - Whispers are answered for anyone only if every cross-partition whisper test fails to deliver.
     Otherwise only for guild members (if the guild gate passed) and own alts whose LibAccountSync
     peer **currently** reports the same partition (the sync HELLO carries it).
+  - **Settled (2026-12-07, `docs/FOREVER-PROBE.md`, "Whisper and guild"), on changed evidence:**
+    the controlled tests above were written before the owner's answer. **The owner's decision
+    (2026-12-07):** a boundary the game's own rules close, which a player knows, takes the owner's
+    word instead of a probe. Whispers and guilds can't cross a ruleset or a faction in Forever (the
+    owner: "you can't whisper cross-faction", "guilds can't be cross-ruleset or cross-factions"; a
+    cross-faction guild invite was refused in run #670). What the rules leave open is measured: they
+    do cross the hidden PvE servers (runs #669, #670), which share one market (run #666). Both
+    gates pass: whispers are answered for anyone, and guild replies and the guild share ship
+    (opt-in). An ordinary chat sender's partition can't be read, and doesn't need to be: the game
+    delivers only within one. If a build ever lets a whisper or a guild cross a ruleset or a
+    faction, these gates reopen (an upstream issue on a new build that changes chat or guilds).
 
 ### Data model (`GlassHouseDB`, account-wide) (F4, F5)
 - `prices[partition][key] = unitCopper * 65536 + slot` (one number per key, no per-key table).
