@@ -226,7 +226,7 @@ local function replicate()
     S.callT = debugprofilestop()
     S.callAt = GetTime()
     S.heldBefore = heldRows()
-    S.phase = "waiting"
+    S.phase, S.stale = "waiting", nil
     local line, throttled = lastScans()
     local ok, err = pcall(A.ReplicateItems)
     if not ok then S.phase = "failed"; error(err, 0) end
@@ -487,6 +487,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         ah.open = true
     elseif event == "AUCTION_HOUSE_CLOSED" then
         ah.open = false
+        S.stale = true   -- the rows are gone: only a new Scan brings them back (Codex on #11)
         -- Measured (run #935): the rows go with the window. A pass cut short is
         -- stopped and marked, never taken as complete (Codex on #9).
         if S.phase == "read" or S.phase == "audit" then
@@ -721,7 +722,7 @@ end
 
 Probe:Steps("market", {
     title = "#1: does this auction house show another server's or faction's auction?",
-    rev = 6,
+    rev = 7,
     { text = "This character watches. Note who it is.\nThis needs a fresh full scan, and a full scan is throttled: "
         .. "the Scan step must come 15 minutes after the last one (Auctionator's too, so leave its autoscan off).",
         auto = true, run = function()
@@ -746,8 +747,15 @@ Probe:Steps("market", {
     { text = "Looking for auctions at ..77s 77c.", auto = true, run = function()
             -- Each read (a retry through Back and Run included) starts from nothing: a fresh
             -- list, and nothing saved until it completes (Codex on #11).
-            S.marks, S.interrupted = {}, nil
+            S.marks = {}
             DB.market.marks, DB.market.rows, DB.market.complete = nil, nil, false
+            -- A retry after the auction house closed would walk rows that are gone and
+            -- save an empty list as complete: it needs a new Scan (Codex on #11).
+            if S.stale then
+                S.interrupted, S.phase = "read", "interrupted"
+                return "no rows: the auction house closed since the scan. Go Back to the Scan step"
+            end
+            S.interrupted = nil
             pass("read", readRow, function() saveMarks(); say("MARKET " .. marksLine() .. ", all saved") end)
             return "reading"
         end },

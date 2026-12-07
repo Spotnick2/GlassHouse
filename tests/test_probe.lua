@@ -38,11 +38,12 @@ local rows = {
     { id = 400, count = 1, buyout = 500, link = link(400, { 99 }) },               -- a non-gear bonus ID
 }
 local CLASS = { [100] = 2, [200] = 4, [300] = 7, [400] = 7 }
-local replicates, live = 0, true
+local replicates, live, cleared = 0, true, false
 rawset(_G, "C_AuctionHouse", {
     ReplicateItems = function() replicates = replicates + 1 end,
     GetNumReplicateItems = function() return live and #rows or 0 end,
     GetReplicateItemInfo = function(i)
+        if cleared then return end   -- the rows gone with the window (run #935)
         local r = rows[i + 1]
         if not r then return end
         return "Thing", 134, r.count, 2, true, 1, 0, 0, 0, r.buyout, 0, false, nil, "Someone", "Someone Else", 0,
@@ -257,6 +258,28 @@ eq(GlassHouseProbeDB.result.interrupted.pass, "read", "  recorded")
 eq(T.scan().rows, 0, "the pass stopped at the close")
 eq(GlassHouseProbeDB.market.complete, false, "  and nothing is saved (Codex on #11)")
 eq(GlassHouseProbeDB.market.marks, nil, "  no partial list")
+-- Then a retry of the read (Back twice, Run) with the rows gone: refused, never an
+-- empty list saved as complete (Codex on #11).
+cleared = true
+d:Press("Back"); d:Press("Back")
+eq(d:At(), 6, "back on the read step after the close")
+d:Press("Run")
+ticks()
+d:Advance(1)
+eq(d:Result(7).check, "FAIL", "a retry after the close fails its check")
+eq(GlassHouseProbeDB.market.complete, false, "  and saves nothing")
+eq(GlassHouseProbeDB.market.marks, nil, "  no empty list")
+check(tostring(d:Result(6).detail):find("Go Back to the Scan step", 1, true), "  it says a new Scan is needed")
+cleared = false
+-- A new Scan brings the rows back, and its read saves.
+while d:At() > 4 do d:Press("Back") end
+d:Press("Scan")
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+d:Advance(1)
+ticks()
+d:Advance(1)
+eq(d:Result(7).check, "PASS", "after a new Scan, the read goes through")
+eq(GlassHouseProbeDB.market.complete, true, "  and saves its list")
 d:Press("Stop")
 
 -- Done pressed while the read is still going: inconclusive, nothing saved (Codex on #11).
