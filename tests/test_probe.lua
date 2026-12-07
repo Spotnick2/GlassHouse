@@ -201,6 +201,31 @@ check(not logHas("Name1"), "  no member's name is logged")
 d:Press("Yes"); d:Press("No")
 eq(d:Record().status, "done", "the guild procedure ends")
 
+-- A throttled scan: no answer, so after 20 s the rows the client holds are read.
+rawset(_G, "Auctionator", { SavedState = { TimeOfLastReplicateScan = time() - 120 } })
+d:Start(T.Probe, "scan")
+check(tostring(d:Result(1).detail):find("Auctionator 2.0 min ago", 1, true), "Auctionator's last full scan is read")
+WoW.fire("AUCTION_HOUSE_SHOW")
+d:Press("Scan")
+check(logHas("8 rows already held") and logHas("likely throttled"), "the call says rows are held, likely throttled")
+WoW.fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+check(logHas("THROTTLE AUCTION_HOUSE_THROTTLED_SYSTEM_READY()"), "the client's throttle events are logged")
+d:Advance(19)
+eq(d:At(), 5, "no answer yet: still waiting")
+d:Advance(1)
+check(tostring(d:Result(5).detail):find("no answer; 8 rows already held", 1, true), "after 20 s, the held rows")
+eq(d:Result(5).check, "PASS", "  are enough to go on")
+d:Press("Stop")
+-- The market test never takes held rows: they predate the posted auction.
+d:Start(T.Probe, "market")
+d:Press("Next")
+WoW.fire("AUCTION_HOUSE_SHOW")
+d:Press("Scan")
+d:Advance(30)
+eq(d:At(), 5, "the market scan waits for a real answer")
+d:Press("Stop")
+rawset(_G, "Auctionator", nil)
+
 -- Nothing went to chat.
 for _, line in ipairs(newChat()) do check(not line:find("GlassHouseProbe", 1, true), "no probe line in chat: " .. line) end
 

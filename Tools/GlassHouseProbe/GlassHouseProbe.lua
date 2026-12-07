@@ -193,18 +193,54 @@ newScan("scan")
 
 -- ReplicateItems, then REPLICATE_ITEM_LIST_UPDATE. Every event is counted with
 -- its time since the call, so a second call (the cooldown test) shows too.
+-- The full scan is throttled (no API says until when; Auctionator keeps its own
+-- 15 minutes). When the last one was: Auctionator's saved time, and ours.
+local THROTTLE_S, HELD_AFTER_S = 15 * 60, 20
+local function minutesAgo(t) return type(t) == "number" and string.format("%.1f min ago", (time() - t) / 60) or "never" end
+local function lastScans()
+    local A = global("Auctionator")
+    local st = type(A) == "table" and type(A.SavedState) == "table" and A.SavedState or nil
+    local atr = st and num(st.TimeOfLastReplicateScan)
+    local mine = DB and DB.lastReplicate
+    local newest = math.max(atr or 0, mine or 0)
+    return string.format("last full scan: Auctionator %s, this probe %s", minutesAgo(atr), minutesAgo(mine)),
+        newest > 0 and time() - newest < THROTTLE_S
+end
+
+local function heldRows()
+    local A = AH()
+    return A and type(A.GetNumReplicateItems) == "function" and num(A.GetNumReplicateItems()) or 0
+end
+
 local function replicate()
     local A = AH()
     if type(A) ~= "table" or type(A.ReplicateItems) ~= "function" then error("no C_AuctionHouse.ReplicateItems") end
     S.calls = (S.calls or 0) + 1
     S.callT = debugprofilestop()
     S.callAt = GetTime()
+    S.heldBefore = heldRows()
     S.phase = "waiting"
+    local line, throttled = lastScans()
     local ok, err = pcall(A.ReplicateItems)
     if not ok then S.phase = "failed"; error(err, 0) end
-    say(string.format("SCAN ReplicateItems called (call %d, the auction house %s)", S.calls,
-        ah.open and "open" or "closed"))
-    return "called"
+    DB.lastReplicate = time()
+    say(string.format("SCAN ReplicateItems called (call %d, the auction house %s, %d rows already held; %s%s)",
+        S.calls, ah.open and "open" or "closed", S.heldBefore, line, throttled and ", likely throttled" or ""))
+    return "called", S.heldBefore .. " rows held", line
+end
+
+-- The answer, or after 20 s with no answer (throttled), the rows the client
+-- already holds from an earlier scan (Auctionator's, or ours).
+local function waitAnswer()
+    if S.phase == "ready" then return true, "answered" end
+    if S.phase == "failed" then return false, "failed: see /fp" end
+    local waited = GetTime() - (S.callAt or GetTime())
+    if waited >= HELD_AFTER_S and (S.heldBefore or 0) > 0 then
+        S.n, S.phase, S.usedHeld = S.heldBefore, "ready", true
+        say(string.format("SCAN no answer in %d s (throttled?): reading the %d rows already held", HELD_AFTER_S, S.n))
+        return true, "no answer; " .. S.n .. " rows already held"
+    end
+    return false, string.format("%d s, no answer yet (%d rows held)", waited, S.heldBefore or 0)
 end
 
 local function onReplicate()
@@ -214,9 +250,10 @@ local function onReplicate()
     local A = AH()
     local n = A and A.GetNumReplicateItems and num(A.GetNumReplicateItems())
     S.n = n
-    if S.phase == "waiting" then S.phase = "ready" end
-    say(string.format("SCAN REPLICATE_ITEM_LIST_UPDATE #%d after %s ms: %s rows", S.events,
-        ms and string.format("%.0f", ms) or "?", tostring(n)))
+    local ours = S.phase == "waiting"
+    if ours then S.phase = "ready" end
+    say(string.format("SCAN REPLICATE_ITEM_LIST_UPDATE #%d after %s ms: %s rows%s", S.events,
+        ms and string.format("%.0f", ms) or "?", tostring(n), ours and "" or " (not after our call: another addon's?)"))
 end
 
 -- The return shapes of GetReplicateItemInfo for the first rows (positions and
@@ -398,8 +435,20 @@ events:SetScript("OnEvent", function(_, event, ...)
         end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
         onReplicate()
+    else   -- the client's throttled-message system and the AH's errors: does a full scan go through them?
+        local args = Probe.Pack(...)
+        local parts = {}
+        for i = 1, args.n do parts[i] = Probe.Show(args[i]) end
+        local since = S.callAt and string.format(" %.1f s after our call", GetTime() - S.callAt) or ""
+        S.throttle = S.throttle or {}
+        S.throttle[event] = (S.throttle[event] or 0) + 1
+        say(string.format("THROTTLE %s(%s)%s", event, table.concat(parts, ", "), since))
     end
 end)
+
+local THROTTLE_EVENTS = { "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED",
+    "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED", "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT",
+    "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_SHOW_NOTIFICATION" }
 
 --------------------------------------------------------------------------------
 -- Saved prices and the boundary (F4): written before a /reload, read after it.
@@ -465,22 +514,27 @@ end
 
 Probe:Steps("scan", {
     title = "#1: the full scan and its memory",
+    rev = 2,
     { text = "Stand next to an auctioneer, with the auction house closed. This measures Glass House's scan: "
-        .. "the rows, the time, the links, and the memory (the game may hitch at each reading).",
+        .. "the rows, the time, the links, and the memory (the game may hitch at each reading).\n"
+        .. "A full scan is throttled: best 15 minutes after the last one (Auctionator's too).",
         auto = true, run = function()
             newScan("scan")
             DB.mem = {}
             local w = whoAmI()
             say("WHO " .. whoLine(w))
-            return whoLine(w)
+            local line = lastScans()
+            say("SCAN " .. line)
+            return whoLine(w), line
         end },
     { text = "Open the auction house.", event = "AUCTION_HOUSE_SHOW" },
     { text = "Reading memory before the scan.", auto = true, run = function()
             return select(3, memPair("before the scan"))
         end },
     { text = "Press Scan: one full ReplicateItems.", button = "Scan", run = replicate },
-    { text = "Waiting for the server's answer (REPLICATE_ITEM_LIST_UPDATE).", timeout = 180,
-        wait = waitFor("ready", "waiting"),
+    { text = "Waiting for the server's answer. If it's throttled (a full scan less than 15 minutes ago), the "
+        .. "probe reads the rows the game already holds after 20 s instead.", timeout = 180,
+        wait = waitAnswer,
         check = function() return (S.n or 0) > 0, tostring(S.n) .. " rows" end },
     { text = "Reading every row, 2 ms a frame, as Glass House will.", auto = true, run = function()
             S.shapes = rowShapes(3)
@@ -579,19 +633,25 @@ end
 
 Probe:Steps("market", {
     title = "#1: does this auction house show another server's or faction's auction?",
-    { text = "This character watches. Note who it is.", auto = true, run = function()
+    rev = 2,
+    { text = "This character watches. Note who it is.\nThis needs a fresh full scan, and a full scan is throttled: "
+        .. "the Scan step must come 15 minutes after the last one (Auctionator's too, so leave its autoscan off).",
+        auto = true, run = function()
             newScan("market")
             local w = whoAmI()
             say("MARKET watcher " .. whoLine(w))
-            return whoLine(w)
+            local line = lastScans()
+            say("MARKET " .. line)
+            return whoLine(w), line
         end },
     { text = "On your OTHER character (your other PvE server, or the other faction): post ONE auction, quantity 1, "
         .. "with a buyout ending in 77 silver 77 copper (for example 1g 77s 77c).\n"
         .. "Type in the Note: that character (server, faction), the item and the price. Then come back here and press Next." },
     { text = "On this character, open the auction house.", event = "AUCTION_HOUSE_SHOW" },
-    { text = "Press Scan.", button = "Scan", run = replicate },
-    { text = "Waiting for the server's answer. A scan less than 15 minutes ago may get none: then Stop, "
-        .. "wait, and start again.", timeout = 180, wait = waitFor("ready", "waiting") },
+    { text = "Press Scan (15 minutes after the last full scan).", button = "Scan", run = replicate },
+    { text = "Waiting for the server's answer. Rows held from an earlier scan don't count here: they predate your "
+        .. "auction. No answer in 3 minutes means throttled: Stop, wait, and start again.", timeout = 180,
+        wait = waitFor("ready", "waiting") },
     { text = "Looking for auctions at ..77s 77c.", auto = true, run = function()
             pass("read", readRow, function() say("MARKET " .. marksLine()) end)
             return "reading"
@@ -679,7 +739,9 @@ boot:SetScript("OnEvent", function(_, _, name)
     DB.loadsLog = DB.loadsLog or {}
     DB.loadsLog[#DB.loadsLog + 1] = { n = DB.loads, ms = ms, keys = DB.pricesKeys or 0, at = time() }
     while #DB.loadsLog > 20 do table.remove(DB.loadsLog, 1) end
-    Probe:RegisterEvents(events, { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE" })
+    local list = { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE" }
+    for _, e in ipairs(THROTTLE_EVENTS) do list[#list + 1] = e end
+    Probe:RegisterEvents(events, list)
     say(string.format("loaded (%d loads; SavedVariables in %.1f ms, %s prices). /fp house for the commands",
         DB.loads, ms, tostring(DB.pricesKeys or 0)))
 end)
