@@ -1,0 +1,6 @@
+# WowTestKit for these tests: the commit, and the client build to test against.
+# build: the kit data the tests check names against. It moves at an Interface bump, or when
+# verifying a name a build's diff changed needs that build's data; not with every build.
+sha=278dce9ddd26c852448af3052a4c2f06223c5126
+build=71309
+api=2

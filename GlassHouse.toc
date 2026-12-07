@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: |cff7fd4ffGlass|r House
+## Notes: A full auction house scan, prices and when they were seen on every tooltip, shared with your other account and your guild if you want. /gh
+## Author: Spotnick
+## Version: @project-version@
+## X-License: MIT
+## X-Curse-Project-ID: 1857732
+## SavedVariables: GlassHouseDB
+
+GlassHouse.lua

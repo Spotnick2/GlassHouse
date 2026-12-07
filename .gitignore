@@ -1,0 +1,16 @@
+# Compiled Lua / syntax-check output
+luac.out
+
+# Per-machine Claude Code settings
+.claude/settings.local.json
+.claude/worktrees/
+
+# Packager output
+.release/
+dist/
+*.zip
+
+# Embedded libraries are .pkgmeta externals: fetched by the packager, copied
+# by Tools/deploy.ps1. Never commit a copy.
+Libs/LibGlass-1.0/
+Libs/LibAccountSync-1.0/

@@ -1,0 +1,29 @@
+package-as: GlassHouse
+
+enable-nolib-creation: no
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+# No embedded library yet. LibGlass-1.0 (the options panel, milestone 2) and
+# LibAccountSync-1.0 (account sync, milestone 3) come as pinned externals,
+# never `tag: latest`, with their own ignore lines below (the packager skips
+# an external's own .pkgmeta ignores).
+#
+# No comment on a value line: the packager's YAML reader keeps it as part of
+# the value.
+
+# YAML list, not markdown bullets: a `*` here silently ignores nothing, which
+# is how development files end up in a published zip.
+ignore:
+  - .github
+  - .claude
+  - docs
+  - tests
+  - Tools
+  - AGENTS.md
+  - CLAUDE.md
+  - README.md
+  - README.curseforge.md
+  - CHANGELOG.md

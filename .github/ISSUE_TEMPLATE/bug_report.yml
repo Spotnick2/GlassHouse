@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in Glass House doesn't work, looks wrong, or shows a Lua error.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time! Glass House is made and tested by one person on one setup,
+        so your report is how problems on other setups get found.
+  - type: input
+    id: version
+    attributes:
+      label: Glass House version
+      description: Type /gh version in game, or look in the AddOns list.
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      description: Where you were (an auction house, guild chat...), the settings you turned on, what you clicked...
+  - type: textarea
+    id: error
+    attributes:
+      label: Lua error (if any)
+      description: |
+        Turn errors on with `/console scriptErrors 1`, or use an error catcher. Paste the whole error, the stack included.
+      render: text
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot
+      description: For anything that looks wrong, a screenshot helps a lot (drag it in here).
+  - type: input
+    id: language
+    attributes:
+      label: Game language
+      description: The client's language (English, Français, Deutsch...).
+  - type: textarea
+    id: addons
+    attributes:
+      label: Other addons
+      description: Other auction house, tooltip or chat addons in particular.
