@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: GlassHouseProbe
+## Notes: Throwaway probe for Glass House: the full auction scan, its memory, and whether markets and chat cross servers, factions or rulesets. A ForeverProbe module: /fp house
+## Author: Spotnick
+## Version: dev
+## Dependencies: ForeverProbe
+## SavedVariables: GlassHouseProbeDB
+
+GlassHouseProbe.lua
