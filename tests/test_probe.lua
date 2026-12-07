@@ -189,9 +189,13 @@ reload()
 eq(d:Result(21).status, "done", "the empty load is measured")
 check(#GlassHouseProbeDB.mem >= 6, "every memory reading is saved")
 
--- The market procedure: the mark at ..77s 77c is found.
+-- The market procedure: every auction at ..77s 77c is saved, past 50 (run #661:
+-- real auctions at that price filled a cap of 50 before the posted ones).
 live = true
+local base = #rows
+for i = 1, 60 do rows[base + i] = { id = 5000 + i, count = 1, buyout = 7777, link = link(5000 + i) } end
 d:Start(T.Probe, "market")
+check(GlassHouseProbeDB.market.watcher:find("PvE Horde", 1, true), "the watcher is saved")
 d:Press("Next")
 WoW.fire("AUCTION_HOUSE_SHOW")
 d:Press("Scan")
@@ -199,11 +203,13 @@ WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 d:Advance(1)
 ticks()
 d:Advance(1)
-check(tostring(d:Result(7).checkDetail or d:Result(7).detail):find("item 200 at 1g 77s 77c (owner str12)", 1, true),
-    "the marked auction is found, its owner as a shape")
-eq(#T.scan().marks, 1, "  only that one")
-d:Press("Yes")
-eq(d:Record().status, "done", "the market procedure ends")
+local marks = GlassHouseProbeDB.market.marks
+eq(#marks, 61, "every marked auction is saved, uncapped")
+eq(marks[1], "200:17777", "  as itemID:buyout, the posted one too")
+check(tostring(d:Result(7).checkDetail):find("61 auctions at ..77s 77c in 68 rows, all saved", 1, true), "  and counted")
+d:Press("Finish")
+eq(d:Record().status, "done", "the market procedure ends, with no question")
+for i = base + 1, base + 60 do rows[i] = nil end
 
 -- A persistence check that bites: an entry changed, or one lost.
 GlassHouseProbeDB.prices = { [T.SENTINEL_KEY] = T.BOUNDARY.mid, [300] = 1 }
