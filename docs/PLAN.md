@@ -291,7 +291,7 @@ day when it isn't today: "yesterday 18:52", "Mon 18:52".
     can't be below the lowest.
   - Codes 0..1022 decode as `round(lowest * 1.005^ratio)` copper: within ±0.25 % before rounding, up
     to ~163x the lowest. That's enough for one cheap auction under an ordinary market: 1 unit at 1g
-    under 199 at 10g keeps its 9g 70s (Codex on #19; an 8-bit ratio capped it at 3.57x).
+    under 199 at 10g averages 9g 70s and decodes to 9g 72s 13c (Codex on #19; an 8-bit ratio capped it at 3.57x).
   - **Code 1023 means saturated:** over ~163x the lowest. There is then no market value: the API
     returns nil for it, and the tooltip reads "Market value: over 163x the lowest". #15's buy
     guard has no market value to compare and doesn't warn.
@@ -363,7 +363,8 @@ content frame is parented to the AH frame. The small button by the gold stays ou
   - Q = 1, a single auction, fewer than T units in 8 auctions, a count over 65 535, A
     saturating without carrying into Q, and Q at its cap with an odd A kept exact;
   - the ratio's bounds (1.0x, 163x, code 1023 saturated, rounding) and the 53-bit maximum;
-  - 1 unit at 1g under 199 at 10g: the market value decodes to 9g 70s, not a capped figure;
+  - 1 unit at 1g under 199 at 10g: the sample averages exactly 97 000 copper before packing, and
+    decodes to 97 213 (ratio 456, within the ±0.25 %), not a capped figure;
   - `GetCraftCost` nil without a yield-capable library, and the switch greyed out for r4;
   - stats cleared by a price-only merge, and kept when the older price wins;
   - a logout after one slice, with a base key's stats written by `Finish`;
