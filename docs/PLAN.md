@@ -368,6 +368,12 @@ same comparison.
   at Blackwater or stay off there.
 - **Blackwater as its own market** (`ruleset:Blackwater`, both factions, 15 %) is after v1:
   #21.
+- **The Black Market Auction House** (the owner, 2026-12-08) is a separate system:
+  - its own window (`Blizzard_BlackMarketUI`), events (`BLACK_MARKET_OPEN`/`CLOSE`) and API
+    (`C_BlackMarket.GetNumItems`, `GetItemInfoByIndex`, `ItemPlaceBid`), all in the 71309 dump;
+  - `AUCTION_HOUSE_SHOW` doesn't fire there, so the scan button never shows and `ReplicateItems`
+    isn't involved;
+  - its few bid-only items aren't market prices. Reading its list is a separate idea, not in v1.
 
 **The tab's placement:** it's created once, after `AuctionHouseFrame` and its tabs exist. Its
 content frame is parented to the AH frame. The small button by the gold stays outside that frame.
