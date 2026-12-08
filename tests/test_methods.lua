@@ -8,16 +8,48 @@
 dofile("tests/wow_stubs.lua")
 dofile("tests/harness.lua")
 
+AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+AuctionHouseFrame.MoneyFrameBorder = CreateFrame("Frame", nil, AuctionHouseFrame)
+WoW.items[2589] = { class = 7, stack = 20 }
+WoW.ah.rows = { { id = 2589, count = 20, buyout = 2000, link = WoW.link(2589) } }
+
 loadAddon()
 WoW.fireAllRegistered()
 WoW.tick()
-for _, cmd in ipairs({ "", "version", "help" }) do
+for _, cmd in ipairs({ "", "version", "help", "status", "price 2589", "tooltip", "tooltip" }) do
+    newChat()
     SlashCmdList.GLASSHOUSE(cmd)
+    check(#newChat() >= 1, "/gh " .. cmd .. " answers in chat")
 end
-check(#newChat() == 3, "every command answered in chat")
+
+-- A full scan through the button, then a tooltip with its price.
+WoW.fire("AUCTION_HOUSE_SHOW")
+local button
+for _, w in ipairs(WoW.frames) do
+    if w._type == "Button" and w._parent == AuctionHouseFrame then button = w end
+end
+check(button, "the Full scan button is on the auction house")
+eq(select(2, button:GetPoint(1)), AuctionHouseFrame.MoneyFrameBorder, "  right of the gold")
+button._scripts.OnEnter(button)
+button._scripts.OnLeave(button)
+eq(button:GetText(), "Full scan", "the button reads Full scan")
+button._scripts.OnClick(button)
+eq(button:GetText(), "Cancel", "  then Cancel while it fetches")
+check(button.bar:IsShown() and not button.status:IsShown(), "  with the progress bar in the status line's place")
+check(button:GetFrameLevel() > AuctionHouseFrame:GetFrameLevel(), "  above the auction house's own frames")
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+for _ = 1, 10 do WoW.tick() end
+WoW.advance(2)
+local tip = CreateFrame("GameTooltip", nil, UIParent)
+WoW.shift = true
+for _, fn in ipairs(WoW.tooltipPostCalls[Enum.TooltipDataType.Item]) do fn(tip, { id = 2589 }) end
+WoW.shift = false
+check(tip:NumLines() >= 2, "the tooltip got its price and its stack")
+WoW.fire("AUCTION_HOUSE_CLOSED")
 
 local recorded = Kit.checkMethods({ allow = {} })
 -- What loading plus the exercise records today, rounded down: the exercise
 -- can't quietly shrink. It grows with each milestone's windows.
-check(recorded >= 3, "the exercise reached the addon (" .. recorded .. " recorded)")
+check(recorded >= 15, "the exercise reached the addon (" .. recorded .. " recorded)")
 done("test_methods")

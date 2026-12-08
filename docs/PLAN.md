@@ -192,9 +192,24 @@ so it is out. Instead:
   late claim, which is acceptable for "one answer in the normal case".
 - Reply: `Glass House: [Item] 12g 34s (x20: 246g 80s) · seen 3 h ago`.
 
+### API for other addons (owner, 2026-12-07)
+Other addons read the prices, not only the tooltip: the owner's crafting cost is the first use
+(Skilled, Shatter's `AuctionData` after v1). The contract is `docs/API.md`, versioned
+(`GlassHouse.API.version = 1`; a breaking change is a v2 beside it):
+- `GetPrice(itemID | link | item string) → copper, seenAt, exact, source`: the unit price from the
+  newest scan that listed the item, its batch's server time, `exact = false` when a variant's link
+  fell back to the all-variants (base) price, and the batch's `src`. Read from the character's
+  partition only. It never raises an error: bad input → `nil`.
+- `GetLastScan() → seenAt, source`: the newest batch in the partition.
+- `RegisterCallback(owner, fn)` / `UnregisterCallback(owner)`: `fn("PRICES_UPDATED")` after a
+  writer publishes (a scan commit; M3's sync page, M5's guild import). Each call is protected, so
+  an error goes to the error handler without stopping the commit or other callbacks. Not called
+  from a commit finished at `PLAYER_LOGOUT`.
+- A lookup is one table read and an unpack. No per-call table, so a crafting addon can price a
+  whole recipe list in a frame.
+
 ### Options
-LibGlass panel with every opt-in switch (all off), `/gh` slash commands, `GlassHouse.API.GetPrice(link
-| itemID) → copper, seenTime, source` for other addons (Shatter issue after v1).
+LibGlass panel with every opt-in switch (all off), `/gh` slash commands.
 
 ### Repo skeleton (from GuildSpy)
 TOC `## Interface: 16001`, `X-Curse-Project-ID: 1857732`; `.pkgmeta` externals pinned (LibGlass

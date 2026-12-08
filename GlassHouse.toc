@@ -8,4 +8,8 @@
 ## X-Wago-ID: qGYB5gNg
 ## SavedVariables: GlassHouseDB
 
+Store.lua
+API.lua
+Scan.lua
+Tooltip.lua
 GlassHouse.lua

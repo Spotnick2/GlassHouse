@@ -40,8 +40,10 @@ Vanilla, API assumptions are Retail. **Its auction house is Retail's** (`C_Aucti
   `GlassHouse = GlassHouse or {}`.
 - **SavedVariables:** `GlassHouseDB`, account-wide. Its shape is `docs/PLAN.md` "Data model". Once
   released, the shape is a contract: add fields, don't repurpose them.
-- **Status:** milestone 1, the probe (`docs/PLAN.md` "Milestones", #1): `Tools/GlassHouseProbe`,
-  its procedures and results in `docs/FOREVER-PROBE.md`.
+- **Status:** milestone 2 (#2): the scan, the prices, the tooltip and the API, local only. Milestone
+  1's probe and its results are `Tools/GlassHouseProbe` and `docs/FOREVER-PROBE.md`.
+- **The API for other addons** is `docs/API.md`, a contract like the saved shape: version 1 keeps its
+  names, arguments and meaning; a breaking change is a version 2 beside it.
 - **Releases:** CurseForge project **1857732** (`https://www.curseforge.com/wow/addons/glass-house`),
   built by its tag webhook; no CurseForge key lives here. Wago Addons project **`qGYB5gNg`**
   (`https://addons.wago.io/addons/qGYB5gNg`): a tag's `wago` job uploads the zip CI built to the
@@ -49,7 +51,9 @@ Vanilla, API assumptions are Retail. **Its auction house is Retail's** (`C_Aucti
 
 ## Layout
 
-TOC load order: `GlassHouse.lua` (the bootstrap, last). Each milestone adds its files before it.
+TOC load order: `Store.lua` (the prices, the partition, the commit and its writer), `API.lua`
+(`GlassHouse.API`, `docs/API.md`), `Scan.lua` (the full scan and its button), `Tooltip.lua`, then
+`GlassHouse.lua` (the bootstrap and `/gh`, last). Each milestone adds its files before it.
 
 - `tests/`: Lua 5.1 unit tests. `Tools/deploy.ps1`: dev deploy. `Tools/Measure/`: the sizing
   scripts behind `docs/PLAN.md` "Measured". `docs/`: plan and measurements. None of them ship

@@ -24,4 +24,78 @@ C_AddOns = {
 -- FrameXML's slash command table (ChatFrame), filled by the addon.
 SlashCmdList = {}
 
-Kit.strict({ GlassHouse = true, GlassHouseDB = true, GlassHouseProbeDB = true })
+-- The character (dump: UnitName, UnitFactionGroup, C_GameRules.IsGameRuleActive).
+WoW.player = { name = "Karuzo Morphisto", faction = "Horde" }
+WoW.rules = { [10] = false, [214] = false, [213] = false }      -- Hardcore, RP, PvP
+function UnitName(unit) if unit == "player" then return WoW.player.name end end
+function UnitFactionGroup(unit) if unit == "player" then return WoW.player.faction, WoW.player.faction end end
+C_GameRules = { IsGameRuleActive = function(id) return WoW.rules[id] end }
+Enum = { GameRule = { HardcoreRuleset = 10, RPRuleset = 214, PvPRuleset = 213 }, TooltipDataType = { Item = 0 } }
+
+-- Server time (dump: GetServerTime) moves with time().
+function GetServerTime() return time() end
+-- debugprofilestop: each read is WoW.profileStep ms later (0.01: a 2 ms budget is 200 reads).
+WoW.profileMs, WoW.profileStep = 0, 0.01
+function debugprofilestop() WoW.profileMs = WoW.profileMs + WoW.profileStep; return WoW.profileMs end
+function IsShiftKeyDown() return WoW.shift == true end
+WoW.addonKB = 2048
+function UpdateAddOnMemoryUsage() end
+function GetAddOnMemoryUsage(name) return name == "GlassHouse" and WoW.addonKB or 0 end
+function geterrorhandler() return function(err) WoW.errors[#WoW.errors + 1] = err end end
+WoW.errors = {}
+-- FrameXML's FormattingUtil (no coin icons here).
+function GetMoneyString(copper)
+    local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+    return string.format("%dg %ds %dc", g, s, c)
+end
+
+-- Items (dump: C_Item.GetItemInfoInstant's 7th return is classID;
+-- GetItemLinkByGUID; GetItemMaxStackSizeByID). WoW.items[itemID] = { class, stack }.
+WoW.items = {}
+C_Item = {
+    GetItemInfoInstant = function(id)
+        local it = WoW.items[id]
+        if not it then return nil end
+        return id, "Type", "Sub", "", 134, it.class, 0
+    end,
+    GetItemLinkByGUID = function(guid) return WoW.guidLinks and WoW.guidLinks[guid] end,
+    GetItemMaxStackSizeByID = function(id) local it = WoW.items[id]; return it and it.stack end,
+}
+
+-- The auction house's full scan: WoW.ah.rows = { { id, count, buyout, link }, ... };
+-- GetReplicateItemInfo's 18 returns (count 3, buyout 10, itemID 17, hasAllInfo 18).
+WoW.ah = { rows = {}, live = false, calls = 0 }
+C_AuctionHouse = {
+    ReplicateItems = function() WoW.ah.calls = WoW.ah.calls + 1 end,
+    GetNumReplicateItems = function() return WoW.ah.live and #WoW.ah.rows or 0 end,
+    GetReplicateItemInfo = function(i)
+        local r = WoW.ah.live and WoW.ah.rows[i + 1]
+        if not r then return end
+        return "Thing", 134, r.count, 2, true, 1, 0, 0, 0, r.buyout, 0, false, nil, nil, nil, 0, r.id, r.all ~= false
+    end,
+    GetReplicateItemLink = function(i) local r = WoW.ah.live and WoW.ah.rows[i + 1]; return r and r.link end,
+}
+
+-- An item link: "item:<id>:" then 11 fields, the bonus count and the IDs.
+function WoW.link(id, bonus)
+    local f = { tostring(id) }
+    for i = 2, 12 do f[i] = "" end
+    f[13] = tostring(#(bonus or {}))
+    for _, b in ipairs(bonus or {}) do f[#f + 1] = tostring(b) end
+    f[#f + 1] = "1:28:2"   -- the modifier links carry (run #939), not a bonus ID
+    return "|cff1eff00|Hitem:" .. table.concat(f, ":") .. "|h[Thing]|h|r"
+end
+
+-- The tooltip hook (FrameXML's TooltipDataProcessor): the post calls kept, so a
+-- test runs them on a tooltip it made.
+WoW.tooltipPostCalls = {}
+TooltipDataProcessor = {
+    AddTooltipPostCall = function(kind, fn)
+        WoW.tooltipPostCalls[kind] = WoW.tooltipPostCalls[kind] or {}
+        table.insert(WoW.tooltipPostCalls[kind], fn)
+    end,
+}
+GameTooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
+
+Kit.strict({ GlassHouse = true, GlassHouseDB = true, GlassHouseProbeDB = true, Auctionator = true,
+    AuctionHouseFrame = true })
