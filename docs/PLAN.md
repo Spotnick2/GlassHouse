@@ -332,6 +332,27 @@ cached, then the line waits; 0 means it can't be sold, no line). It's set agains
 `lowest × 0.95`, and "vendor it" shows when the vendor pays more. #15's posting guard reads the
 same comparison.
 
+**Which auction house (Codex on #19).** Wowhead Forever lists Blackwater (neutral) auctioneers:
+- Booty Bay: 9858, 15681, 15677, and 258878 (a new ID);
+- Gadgetzan: 8661;
+- Everlook: 9857.
+
+A third-party guide (wowfah.com) gives their cut as 15 %. No API names the open house or its cut
+(dump 71309, `Blizzard_AuctionHouseUI`). Whether their listings are separate from the faction
+houses' is the owner's to answer. **Until then, Glass House only trusts the faction houses:**
+- **Detecting the house:** at `AUCTION_HOUSE_SHOW`, the auctioneer's NPC ID is read from
+  `UnitGUID("npc")`. To verify in game that "npc" is set then. A Blackwater ID, or no NPC at all,
+  means a house that isn't verified.
+- **There, the scan is refused:** "Glass House scans at a faction auction house only, for now".
+  So a separate neutral market can never be mixed into `ruleset:faction`. The same check fixes
+  M2's merged scan.
+- **The cut is the faction house's 5 %,** since every saved price comes from one. The profit and
+  AH-vs-vendor lines describe the faction market, wherever the player stands. #15's posting guard
+  must detect the house too, and use 15 % at Blackwater or stay off there; #15 decides which.
+- **If the owner confirms a separate neutral market,** it becomes its own partition
+  (`ruleset:Neutral`, with a 15 % cut) in a later issue. If it's the same market, the block is
+  lifted and the cut becomes per house.
+
 **The tab's placement:** it's created once, after `AuctionHouseFrame` and its tabs exist. Its
 content frame is parented to the AH frame. The small button by the gold stays outside that frame.
 
@@ -356,8 +377,10 @@ content frame is parented to the AH frame. The small button by the gold stays ou
   - market value against the lowest price on a few items checked by hand;
   - taint: open the Glass House tab, go back to Buy and Sell, close the AH, then use the bags in
     combat;
+  - `UnitGUID("npc")` names the auctioneer at `AUCTION_HOUSE_SHOW` (the house detection);
   - Bugsy clean.
 - **Tests:**
+  - a scan refused at a Blackwater auctioneer and with no NPC, allowed at a faction one;
   - admission and order, including ties at the 8th slot, a fixed 8-slot array, and the target
     `ceil(3Q/20)` with a partial last auction;
   - Q = 1, a single auction, fewer than T units in 8 auctions, a count over 65 535, A
