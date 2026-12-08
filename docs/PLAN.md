@@ -333,39 +333,20 @@ cached, then the line waits; 0 means it can't be sold, no line). It's set agains
 `lowest × 0.95`, and "vendor it" shows when the vendor pays more. #15's posting guard reads the
 same comparison.
 
-**Which auction house (Codex on #19).** Wowhead Forever lists Blackwater (neutral) auctioneers:
-- Booty Bay: 9858, 15681, 15677, and 258878 (a new ID);
-- Gadgetzan: 8661;
-- Everlook: 9857.
-
-A third-party guide (wowfah.com) gives their cut as 15 %. No API names the open house or its cut
-(dump 71309, `Blizzard_AuctionHouseUI`). Whether their listings are separate from the faction
-houses' is the owner's to answer. **Until then, Glass House only trusts the faction houses:**
-- **Detecting the house:** at `AUCTION_HOUSE_SHOW`, the auctioneer's NPC ID is read from
-  `UnitGUID("npc")`. To verify in game that "npc" is set then.
-- **Only positively identified faction auctioneers count.** The list holds the auctioneers in the
-  six faction capitals: Wowhead's and those the addon is seen opening in game, the owner's
-  included. Anything else is unverified: a Blackwater ID, an unclassified one (Forever's Zelena
-  Favorbreeze, 257037, for example), or no NPC at all. Codex on #19: a blocklist would trust the
-  unclassified ones.
-- **At an unverified house, the scan is refused:** "Glass House scans at a faction auction house
-  only, for now (auctioneer 257037)". The ID in the message makes a missing faction auctioneer
-  quick to add. A separate neutral market can't be mixed into `ruleset:faction`. The same check
-  fixes M2's merged scan.
-- **Each batch records its auctioneer:** `npc` in the batch record, which costs nothing per key.
-  The new comparisons (profit, AH vs vendor, the craft profit's price inputs) use only prices
-  whose batch has a verified faction `npc`. `GetPrice` keeps its contract and returns any price,
-  as `docs/API.md` says.
-- **The two pre-release batches** (the owner's scans of 2026-12-07 and -08, saved before batches
-  recorded `npc`) are marked once by a migration, from where the owner says they were taken.
-  Glass House hasn't been released, so no other client has such batches. A batch without `npc`
-  after that migration is left out of the comparisons.
-- **The cut is the faction house's 5 %,** since every saved price comes from one. The profit and
-  AH-vs-vendor lines describe the faction market, wherever the player stands. #15's posting guard
-  must detect the house too, and use 15 % at Blackwater or stay off there; #15 decides which.
-- **If the owner confirms a separate neutral market,** it becomes its own partition
-  (`ruleset:Neutral`, with a 15 % cut) in a later issue. If it's the same market, the block is
-  lifted and the cut becomes per house.
+**Which auction house (Codex on #19; owner, 2026-12-08).** Wowhead Forever lists Blackwater
+(goblin) auctioneers: in Booty Bay (9858, 15681, 15677, 258878), Gadgetzan (8661) and Everlook
+(9857). No API names the open house or its cut: neither the 71309 dump nor
+`Blizzard_AuctionHouseUI` does.
+- **The owner, who has used them:** "The goblin auction houses looked like the same AH to me, not
+  neutral in Forever. There were way too many items to be a neutral one." On Forever they open the
+  faction's market. A scan there is the same `ruleset:faction` data, so the scan needs no
+  house check, and batches need no house record.
+- **To confirm in game,** without blocking this plan: a full scan at a goblin house returns about
+  as many rows as a capital's (~340 000).
+- **The owner's two scans** were taken at faction houses (Undercity and Orgrimmar).
+- **The cut:** the profit and AH-vs-vendor lines use the faction houses' 5 %. A third-party guide
+  (wowfah.com) gives 15 % at Blackwater, which only matters when posting there. That's #15's
+  question: measure the cut there before the posting guard trusts either figure.
 
 **The tab's placement:** it's created once, after `AuctionHouseFrame` and its tabs exist. Its
 content frame is parented to the AH frame. The small button by the gold stays outside that frame.
@@ -374,18 +355,15 @@ content frame is parented to the AH frame. The small button by the gold stays ou
 - `GetMarket(item) → marketCopper, quantity, auctions, seenAt` for the base key; nil without stats.
   `marketCopper` is whole copper, and nil when saturated (over ~163x the lowest), while quantity
   and auctions still return.
-- `GetPrice` gains a **fifth return, `verified`**: true when the price's batch has a verified
-  faction `npc`. It's an addition: the first four returns and their meaning don't change, and a
-  caller reading four values sees nothing new (Codex on #19).
 - `GetCraftCost(item) → copperPerItem, complete, spellID`: the cheapest maker per item made, as the
-  tooltip computes it, from verified reagent prices only.
-  - `complete = false` means a lower bound: a reagent is unpriced, or its price isn't verified.
+  tooltip computes it.
+  - `complete = false` means a lower bound, with a reagent unpriced.
   - nil when no LibForeverRecipes copy with yields is loaded, no maker has a known fixed yield, or
     no reagent has a price.
 - **Profit and AH vs vendor aren't new values.** They're arithmetic on `GetPrice`,
-  `GetCraftCost`, the client's own `sellPrice` and the faction house's 5 % cut. `docs/API.md` gives
-  the formulas, the same rule the tooltip follows: they apply only to a `GetPrice` with
-  `verified = true` and a complete `GetCraftCost`. No function duplicates them.
+  `GetCraftCost`, the client's own `sellPrice` and the 5 % cut. `docs/API.md` gives the formulas,
+  with the tooltip's rule: profit only from a complete `GetCraftCost`. No function duplicates
+  them.
 
 **Verification:**
 - **In game:**
@@ -395,14 +373,9 @@ content frame is parented to the AH frame. The small button by the gold stays ou
   - market value against the lowest price on a few items checked by hand;
   - taint: open the Glass House tab, go back to Buy and Sell, close the AH, then use the bags in
     combat;
-  - `UnitGUID("npc")` names the auctioneer at `AUCTION_HOUSE_SHOW` (the house detection);
+  - a full scan at a goblin house returns about as many rows as a capital's (the same market);
   - Bugsy clean.
 - **Tests:**
-  - a scan refused at a Blackwater auctioneer, at an unclassified one (257037) and with no NPC,
-    and allowed at a listed faction one;
-  - a batch without a verified `npc` whose price survives a later verified scan: still returned
-    by `GetPrice` with `verified = false`, left out of profit and AH vs vendor, and an unpriced
-    reagent for `GetCraftCost`;
   - admission and order, including ties at the 8th slot, a fixed 8-slot array, and the target
     `ceil(3Q/20)` with a partial last auction;
   - Q = 1, a single auction, fewer than T units in 8 auctions, a count over 65 535, A
