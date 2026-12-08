@@ -389,17 +389,23 @@ function Scan.UpdateUI()
     end
 end
 
--- The button's tooltip: when the last scan was, when the next can be, then
--- what the button does. Refreshed with the button while it's shown.
+-- The button's tooltip: when the saved prices were scanned, when the next
+-- scan can be, then what the button does. Refreshed with the button while
+-- it's shown. The last scan is the newest saved one, not lastScan: an answer
+-- whose rows were never saved (cancelled, or the auction house closed during
+-- the read) starts the 15 minutes but changes no price (Codex on #17).
 function Scan.ShowTooltip(owner)
     local tt = GameTooltip
     tt:SetOwner(owner, "ANCHOR_RIGHT")
     tt:AddLine("Glass House full scan")
-    local last = Scan.LastAnswered()
+    local p = Store.Partition()
+    local b = p and Store.Newest(p)
     local when = "never"
-    if last > 0 then
-        when = GH.Ago(last)
-        if time() - last < 86400 then when = when .. date(" (%H:%M)", last) end
+    if S.phase == "saving" then
+        when = "saving now"
+    elseif b then
+        when = GH.Ago(b.t)
+        if GetServerTime() - b.t < 86400 then when = when .. date(" (%H:%M)", b.t) end
     end
     tt:AddDoubleLine("Last full scan", when, 1, 0.82, 0, 1, 1, 1)
     if S.phase == "idle" then

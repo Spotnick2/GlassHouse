@@ -72,6 +72,20 @@ button._scripts.OnLeave(button)
 WoW.epoch = WoW.epoch + 15 * 60
 GlassHouse.Scan.UpdateUI()
 check(button:GetText() == "Full scan" and button:IsEnabled(), "15 minutes later it's Full scan again")
+
+-- A late answer to a cancelled wait starts the 15 minutes but saves nothing:
+-- the tooltip keeps the last saved scan (Codex on #17).
+WoW.ah.live = false
+button._scripts.OnClick(button)
+WoW.advance(5)
+button._scripts.OnClick(button)                 -- Cancel
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+check(GlassHouse.Scan.ReadyIn() > 14 * 60, "a late answer starts the 15 minutes")
+button._scripts.OnEnter(button)
+check(tipHas("Last full scan", "min ago") and not tipHas("Last full scan", "just now"), "  but the tooltip keeps the last saved scan")
+button._scripts.OnLeave(button)
+WoW.advance(91)
 WoW.fire("AUCTION_HOUSE_CLOSED")
 
 local recorded = Kit.checkMethods({ allow = {} })
