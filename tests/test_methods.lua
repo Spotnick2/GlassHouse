@@ -48,6 +48,32 @@ WoW.shift = false
 check(tip:NumLines() >= 2, "the tooltip got its price and its stack")
 WoW.fire("AUCTION_HOUSE_CLOSED")
 
+-- Right after: grey, the countdown on the button, the last scan in its tooltip.
+WoW.fire("AUCTION_HOUSE_SHOW")
+GlassHouse.Scan.UpdateUI()
+local left = GlassHouse.Scan.WaitIn()
+check(left > 14 * 60 and button:GetText() == GlassHouse.Scan.Clock(left), "after a scan the button shows the countdown")
+check(not button:IsEnabled(), "  greyed out")
+button._scripts.OnEnter(button)
+local function tipHas(left, right)
+    for i, l in ipairs(GameTooltip._lines or {}) do
+        if l == left and (right == nil or (GameTooltip._linesRight[i] or ""):find(right, 1, true)) then return true end
+    end
+    return false
+end
+check(GameTooltip:GetOwner() == button and tipHas("Last full scan", "just now"), "  its tooltip says when the last scan was")
+check(tipHas("Next full scan", "in " .. GlassHouse.Scan.Clock(left)), "  and when the next can be")
+WoW.advance(61)
+GameTooltip:Show()
+GlassHouse.Scan.UpdateUI()
+local later = GlassHouse.Scan.Clock(left - 61)
+check(tipHas("Next full scan", "in " .. later) and button:GetText() == later, "  both count down while shown")
+button._scripts.OnLeave(button)
+WoW.epoch = WoW.epoch + 15 * 60
+GlassHouse.Scan.UpdateUI()
+check(button:GetText() == "Full scan" and button:IsEnabled(), "15 minutes later it's Full scan again")
+WoW.fire("AUCTION_HOUSE_CLOSED")
+
 local recorded = Kit.checkMethods({ allow = {} })
 -- What loading plus the exercise records today, rounded down: the exercise
 -- can't quietly shrink. It grows with each milestone's windows.

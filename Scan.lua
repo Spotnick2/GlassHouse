@@ -68,6 +68,19 @@ function Scan.PendingIn()
     return pending and math.max(0, pending.endAt - GetTime()) or 0
 end
 
+-- Seconds before the button can start a scan: the throttle, or a cancelled
+-- call still pending.
+function Scan.WaitIn()
+    return math.max(Scan.ReadyIn(), Scan.PendingIn())
+end
+
+-- 754 s as "12:34".
+local function clock(secs)
+    secs = math.max(0, math.ceil(secs))
+    return string.format("%d:%02d", math.floor(secs / 60), secs % 60)
+end
+Scan.Clock = clock
+
 -- Seconds until the next full scan should be answered; 0 when it should be now.
 function Scan.ReadyIn()
     local last = Scan.LastAnswered()
@@ -329,12 +342,11 @@ function Scan.Status()
         local done = math.min(1, (c.set + c.kept) / math.max(1, S.keys))
         return string.format("Saving %d%%", math.floor(100 * done)), false, WAIT_PART + READ_PART + (1 - WAIT_PART - READ_PART) * done
     end
-    local wait, text = Scan.ReadyIn()
+    local wait, text = Scan.WaitIn()
     if pending then
-        wait = math.max(wait, Scan.PendingIn())
-        text = string.format("Waiting out the cancelled scan: %d s", math.ceil(Scan.PendingIn()))
+        text = "Waiting out the cancelled scan: " .. clock(Scan.PendingIn())
     elseif wait > 0 then
-        text = string.format("Next full scan in %d min", math.ceil(wait / 60))
+        text = "Next full scan in " .. clock(wait)
     else
         text = "Ready for a full scan"
         local other = Scan.OtherAsked()
@@ -359,9 +371,12 @@ function Scan.UpdateUI()
         ui:SetText("Saving...")
         ui:SetEnabled(false)
     else
-        ui:SetText("Full scan")
+        -- Grey while the server won't answer, with the time left on it.
+        local wait = Scan.WaitIn()
+        ui:SetText(wait > 0 and clock(wait) or "Full scan")
         ui:SetEnabled(can)
     end
+    if GameTooltip:GetOwner() == ui and GameTooltip:IsShown() then Scan.ShowTooltip(ui) end
     if progress then
         ui.status:Hide()
         ui.bar:SetValue(progress)
@@ -372,6 +387,34 @@ function Scan.UpdateUI()
         ui.status:SetText(text)
         ui.status:Show()
     end
+end
+
+-- The button's tooltip: when the last scan was, when the next can be, then
+-- what the button does. Refreshed with the button while it's shown.
+function Scan.ShowTooltip(owner)
+    local tt = GameTooltip
+    tt:SetOwner(owner, "ANCHOR_RIGHT")
+    tt:AddLine("Glass House full scan")
+    local last = Scan.LastAnswered()
+    local when = "never"
+    if last > 0 then
+        when = GH.Ago(last)
+        if time() - last < 86400 then when = when .. date(" (%H:%M)", last) end
+    end
+    tt:AddDoubleLine("Last full scan", when, 1, 0.82, 0, 1, 1, 1)
+    if S.phase == "idle" then
+        local wait = Scan.WaitIn()
+        tt:AddDoubleLine("Next full scan", wait > 0 and ("in " .. clock(wait)) or "now", 1, 0.82, 0, 1, 1, 1)
+        local other = Scan.OtherAsked()
+        if other then
+            tt:AddLine(string.format("Auctionator asked %d min ago: the server may not answer.",
+                math.floor(other / 60)), 0.6, 0.6, 0.6, true)
+        end
+    end
+    tt:AddLine("Every auction's price, in about a minute. Keep the auction house open until "
+        .. "the reading is done. The server allows one about every 15 minutes.", 1, 1, 1, true)
+    tt:AddLine("Cancel stops it while it fetches, and nothing changes.", 1, 1, 1, true)
+    tt:Show()
 end
 
 function Scan.ShowUI()
@@ -388,6 +431,7 @@ function Scan.ShowUI()
         end
         -- Above the window's own frames (its tabs, insets), so nothing covers the status.
         ui:SetFrameLevel(parent:GetFrameLevel() + 20)
+        ui:SetMotionScriptsWhileDisabled(true)   -- its tooltip shows while it's grey too
         ui:SetText("Full scan")
         ui.status = ui:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         ui.status:SetPoint("LEFT", ui, "RIGHT", 8, 0)
@@ -415,14 +459,7 @@ function Scan.ShowUI()
                 if not ok then say("can't cancel: " .. why) end
             end
         end)
-        ui:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine("Glass House full scan")
-            GameTooltip:AddLine("Every auction's price, in about a minute. Keep the auction house open until "
-                .. "the reading is done. The server allows one about every 15 minutes.", 1, 1, 1, true)
-            GameTooltip:AddLine("Cancel stops it while it fetches, and nothing changes.", 1, 1, 1, true)
-            GameTooltip:Show()
-        end)
+        ui:SetScript("OnEnter", Scan.ShowTooltip)
         ui:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end
     if ui.ticker then ui.ticker:Cancel() end
