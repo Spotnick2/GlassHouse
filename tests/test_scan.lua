@@ -89,7 +89,9 @@ end
 -- The throttle: 15 minutes after the last answered scan, ours or Auctionator's.
 ok, why = Scan.Start()
 check(not ok and why:find("next in 15 min", 1, true), "a scan right after the last is refused")
-check(Scan.Status():find("Next full scan in 15 min", 1, true), "  the status line says when")
+check(Scan.Status():find("Next full scan in 15:00", 1, true), "  the status line says when, to the second")
+eq(Scan.Clock(754), "12:34", "the countdown reads minutes and seconds")
+eq(Scan.Clock(0.2), "0:01", "  rounded up")
 WoW.epoch = WoW.epoch + 15 * 60
 eq(Scan.ReadyIn(), 0, "15 minutes later it is ready")
 -- Auctionator saves the time it asked, answered or not (Codex on #13): a hint only.
@@ -165,7 +167,7 @@ eq(Scan.ReadyIn(), 0, "a cancelled wait doesn't count yet")
 ok, why = Scan.Start()
 check(not ok and why:find("cancelled scan may still be answered", 1, true), "  but no new scan while it may be answered")
 text, can = Scan.Status()
-check(not can and text:find("Waiting out the cancelled scan: 85 s", 1, true), "  the status line counts it down")
+check(not can and text:find("Waiting out the cancelled scan: 1:25", 1, true), "  the status line counts it down")
 WoW.ah.live = true
 WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 eq(Scan.Phase(), "idle", "  the late answer isn't read")
@@ -190,7 +192,7 @@ WoW.advance(70)                               -- past the first call's old timer
 WoW.ah.live = true
 WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 eq(Scan.ReadyIn(), 15 * 60, "  the second cancelled call's late answer still counts")
-check(Scan.Status():find("Next full scan in 15 min", 1, true), "  and the button waits")
+check(Scan.Status():find("Next full scan in 15:00", 1, true), "  and the button waits")
 WoW.advance(91)
 
 -- Closed during the save: the save runs to the end.

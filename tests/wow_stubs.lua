@@ -34,6 +34,8 @@ Enum = { GameRule = { HardcoreRuleset = 10, RPRuleset = 214, PvPRuleset = 213 },
 
 -- Server time (dump: GetServerTime) moves with time().
 function GetServerTime() return time() end
+-- WowTestKit #142: the date global (Forever's os.date), on the kit's clock.
+function date(fmt, t) return os.date(fmt, t or time()) end
 -- debugprofilestop: each read is WoW.profileStep ms later (0.01: a 2 ms budget is 200 reads).
 WoW.profileMs, WoW.profileStep = 0, 0.01
 function debugprofilestop() WoW.profileMs = WoW.profileMs + WoW.profileStep; return WoW.profileMs end
