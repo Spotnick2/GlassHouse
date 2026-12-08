@@ -7,6 +7,8 @@
   about a minute, without freezing the game, and keeps each item's lowest price. Weapons and armor
   keep a price per variant ("of the Bear") too. The server allows one about every 15 minutes: the
   button greys out with the time left on it (12:34), and its tooltip says when the last scan was.
+  Full scans run at a faction auction house only: the goblin houses (Booty Bay, Gadgetzan,
+  Everlook...) are a separate market, and their listings never mix with your faction's prices.
 - **Prices on tooltips**: "Auction (3 h ago)  12g 34s", and with Shift the price of a full stack.
   `/gh tooltip` turns them off.
 - **For other addons**: `GlassHouse.API.GetPrice(item)` and a callback when prices change
