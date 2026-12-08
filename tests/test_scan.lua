@@ -92,8 +92,13 @@ check(not ok and why:find("next in 15 min", 1, true), "a scan right after the la
 check(Scan.Status():find("Next full scan in 15 min", 1, true), "  the status line says when")
 WoW.epoch = WoW.epoch + 15 * 60
 eq(Scan.ReadyIn(), 0, "15 minutes later it is ready")
-Auctionator = { SavedState = { TimeOfLastReplicateScan = time() - 60 } }
-eq(Scan.ReadyIn(), 14 * 60, "Auctionator's scan a minute ago counts too")
+-- Auctionator saves the time it asked, answered or not (Codex on #13): a hint only.
+Auctionator = { SavedState = { TimeOfLastReplicateScan = time() - 3 * 60 } }
+eq(Scan.ReadyIn(), 0, "Auctionator's attempt 3 minutes ago doesn't block a scan")
+local text, can = Scan.Status()
+check(can and text:find("Auctionator asked 3 min ago", 1, true), "  the status line mentions it")
+Auctionator.SavedState.TimeOfLastReplicateScan = time() - 16 * 60
+check(not Scan.Status():find("Auctionator", 1, true), "  not after 15 minutes")
 Auctionator = nil
 
 -- No answer (throttled): the scan stops, nothing changes, the throttle stays.
@@ -136,7 +141,7 @@ WoW.ah.live = true
 WoW.profileStep = 1
 WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 WoW.tick()
-local text, _, progress = Scan.Status()
+text, _, progress = Scan.Status()
 check(progress > 0.3 and progress < 0.9 and text:find("Reading", 1, true), "reading: the bar is between 30 % and 90 %")
 ok = Scan.Cancel()
 WoW.profileStep = 0.01
@@ -155,10 +160,37 @@ check(text:find("Waiting", 1, true) and progress >= 0 and progress <= 0.3, "wait
 WoW.advance(5)
 Scan.Cancel()
 eq(Scan.ReadyIn(), 0, "a cancelled wait doesn't count yet")
+-- The event names no request: no new call until the cancelled one is answered
+-- or timed out (Codex on #13).
+ok, why = Scan.Start()
+check(not ok and why:find("cancelled scan may still be answered", 1, true), "  but no new scan while it may be answered")
+text, can = Scan.Status()
+check(not can and text:find("Waiting out the cancelled scan: 85 s", 1, true), "  the status line counts it down")
 WoW.ah.live = true
 WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 eq(Scan.Phase(), "idle", "  the late answer isn't read")
 eq(Scan.ReadyIn(), 15 * 60, "  but its 15 minutes count")
+WoW.advance(91)
+
+-- Cancelled while waiting, never answered: a scan can start at the call's own
+-- deadline, and the old timer never ends the new call's listening.
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.live = false
+Scan.Start()
+WoW.advance(30)
+Scan.Cancel()
+WoW.advance(59)
+check(not Scan.Start(), "a scan waits for the cancelled call's deadline")
+WoW.advance(2)
+ok = Scan.Start()
+check(ok and Scan.Phase() == "waiting", "  then starts")
+WoW.advance(10)
+Scan.Cancel()
+WoW.advance(70)                               -- past the first call's old timers
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+eq(Scan.ReadyIn(), 15 * 60, "  the second cancelled call's late answer still counts")
+check(Scan.Status():find("Next full scan in 15 min", 1, true), "  and the button waits")
 WoW.advance(91)
 
 -- Closed during the save: the save runs to the end.

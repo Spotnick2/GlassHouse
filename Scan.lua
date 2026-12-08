@@ -11,8 +11,9 @@
 --
 -- The server answers about one full scan every 15 minutes (measured: an
 -- unanswered call doesn't restart the wait, which lasts 12-23 minutes). No
--- API says when, so the time of the last answered scan is kept, ours and
--- Auctionator's, and the button waits 15 minutes after the newer.
+-- API says when, so the time of our last answered scan is kept and the button
+-- waits 15 minutes after it. Auctionator saves the time it asked, answered or
+-- not, so its time is only a hint on the status line.
 
 local ADDON = ...
 GlassHouse = GlassHouse or {}
@@ -29,6 +30,7 @@ local WEAPON, ARMOR = 2, 4                 -- the classes whose links carry a va
 local ITEMS = 2 ^ 20
 
 local S = { phase = "idle" }               -- idle, waiting, reading, saving
+local pending                              -- a cancelled call the server may still answer: { endAt }
 local ahOpen = false
 local classOf = {}                         -- itemID -> classID (false: unknown), per session
 
@@ -43,13 +45,27 @@ local function refresh() if Scan.UpdateUI then Scan.UpdateUI() end end
 -- The throttle.
 --------------------------------------------------------------------------------
 
--- The newest answered full scan, ours or Auctionator's (its saved time), as time().
+-- Our newest answered full scan, as time().
 function Scan.LastAnswered()
-    local mine = GH.db and GH.db.lastScan or 0
+    return GH.db and GH.db.lastScan or 0
+end
+
+-- Seconds since Auctionator last asked for a full scan, when that's under 15
+-- minutes: the server may not answer ours. Its saved time is written before
+-- it calls ReplicateItems, answered or not, so it never blocks a scan.
+function Scan.OtherAsked()
     local A = rawget(_G, "Auctionator")
     local st = type(A) == "table" and type(A.SavedState) == "table" and A.SavedState
-    local theirs = st and tonumber(st.TimeOfLastReplicateScan) or 0
-    return math.max(mine, theirs)
+    local t = st and tonumber(st.TimeOfLastReplicateScan)
+    if not t then return nil end
+    local ago = time() - t
+    if ago >= 0 and ago < THROTTLE_S then return ago end
+    return nil
+end
+
+-- Seconds before a cancelled call stops being listened for; 0 when none is.
+function Scan.PendingIn()
+    return pending and math.max(0, pending.endAt - GetTime()) or 0
 end
 
 -- Seconds until the next full scan should be answered; 0 when it should be now.
@@ -190,6 +206,12 @@ function Scan.Start()
     local p = Store.Partition()
     if not p then return false, "this character's ruleset isn't known yet: try again in a moment." end
     if Store.Busy(p) then return false, "the last prices are still being saved." end
+    -- The event names no request: a new call before the cancelled one is
+    -- answered or timed out couldn't tell their answers apart.
+    if pending then
+        return false, string.format("the cancelled scan may still be answered: try again in %d s.",
+            math.ceil(Scan.PendingIn()))
+    end
     local wait = Scan.ReadyIn()
     if wait > 0 then
         return false, string.format("the server allows a full scan about every 15 minutes: the next in %d min.",
@@ -225,13 +247,16 @@ function Scan.Cancel()
     abort("Scan cancelled. Nothing changed.", "Cancelled")
     if wasWaiting then
         -- The server may still answer this call (and start its 15 minutes):
-        -- listen until the answer would have timed out.
-        S.listenUntil, S.listenEnd = true, callAt + ANSWER_S
+        -- it stays pending until answered or until its own deadline, and no
+        -- new scan starts meanwhile. The timer ends this call only.
+        local req = { endAt = callAt + ANSWER_S }
+        pending = req
         events:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
-        C_Timer.After(ANSWER_S, function()
-            if S.listenUntil and S.phase == "idle" then
-                S.listenUntil = nil
+        C_Timer.After(math.max(0, req.endAt - GetTime()), function()
+            if pending == req then
+                pending = nil
                 events:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+                refresh()
             end
         end)
     end
@@ -241,12 +266,12 @@ end
 local function onRows()
     local n = C_AuctionHouse.GetNumReplicateItems()
     if not (n and n > 0) then return end
-    if S.phase == "idle" and S.listenUntil then
+    if pending then
         -- Cancelled while waiting, and the server answered anyway: its 15
         -- minutes run from now, so the countdown says so. Nothing is read.
+        pending = nil
         events:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE")
-        S.listenUntil = nil
-        if GetTime() <= S.listenEnd and GH.db then GH.db.lastScan = time() end
+        if GH.db then GH.db.lastScan = time() end
         refresh()
         return
     end
@@ -304,8 +329,20 @@ function Scan.Status()
         local done = math.min(1, (c.set + c.kept) / math.max(1, S.keys))
         return string.format("Saving %d%%", math.floor(100 * done)), false, WAIT_PART + READ_PART + (1 - WAIT_PART - READ_PART) * done
     end
-    local wait = Scan.ReadyIn()
-    local text = wait > 0 and string.format("Next full scan in %d min", math.ceil(wait / 60)) or "Ready for a full scan"
+    local wait, text = Scan.ReadyIn()
+    if pending then
+        wait = math.max(wait, Scan.PendingIn())
+        text = string.format("Waiting out the cancelled scan: %d s", math.ceil(Scan.PendingIn()))
+    elseif wait > 0 then
+        text = string.format("Next full scan in %d min", math.ceil(wait / 60))
+    else
+        text = "Ready for a full scan"
+        local other = Scan.OtherAsked()
+        if other then
+            text = text .. string.format(" (Auctionator asked %d min ago: the server may not answer)",
+                math.floor(other / 60))
+        end
+    end
     -- The last scan's outcome, for a minute.
     if S.note and GetTime() - S.noteAt < 60 then text = S.note .. ". " .. text end
     return text, wait <= 0
@@ -398,4 +435,4 @@ end
 
 GH._test = GH._test or {}
 GH._test.scanState = function() return S end
-GH._test.resetScan = function() S, classOf, ahOpen = { phase = "idle" }, {}, false; stopWorker() end
+GH._test.resetScan = function() S, classOf, ahOpen, pending = { phase = "idle" }, {}, false, nil; stopWorker() end

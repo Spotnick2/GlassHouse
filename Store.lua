@@ -60,7 +60,9 @@ end
 
 -- An item string's fields after "item:": the itemID, then 11 fields, then the
 -- count of bonus IDs and the IDs (the order Auctionator's Forever fallback
--- rebuilds). Returns the itemID and the list of bonus IDs, or nil.
+-- rebuilds). Returns the itemID and the list of bonus IDs, or nil. A string
+-- whose bonus count doesn't match the IDs it holds is nil: the count is
+-- checked against the fields present before any is read.
 function Store.ParseLink(link)
     if type(link) ~= "string" then return nil end
     local s = link:match("item:([%-%d:]*)")
@@ -70,9 +72,12 @@ function Store.ParseLink(link)
     local itemID = tonumber(f[1] or "")
     if not itemID then return nil end
     local ids = {}
-    for k = 1, tonumber(f[13] or "") or 0 do
-        local v = tonumber(f[13 + k] or "")
-        if v then ids[#ids + 1] = v end
+    local count = (f[13] == nil or f[13] == "") and 0 or tonumber(f[13])   -- "item:2589" has none
+    if not count or count < 0 or count % 1 ~= 0 or (count > 0 and 13 + count > i) then return nil end
+    for k = 1, count do
+        local v = tonumber(f[13 + k])
+        if not v then return nil end
+        ids[k] = v
     end
     return itemID, ids
 end

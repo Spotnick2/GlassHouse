@@ -40,6 +40,17 @@ eq(Store.KeysFor("2589"), 2589, "  so does an itemID in a string")
 eq(Store.KeysFor("item:2589"), 2589, "  and a bare item string")
 eq(Store.KeysFor("Linen Cloth"), nil, "a name asks for nothing")
 eq(Store.KeysFor({}), nil, "  nor a table")
+-- A bonus count that doesn't match the IDs present (Codex on #13).
+local head = "item:15211" .. string.rep(":", 11)
+eq(Store.KeysFor(head .. ":99999999999"), nil, "a huge bonus count with no IDs asks for nothing, at once")
+eq(Store.KeysFor(head .. ":1"), nil, "  nor a count of 1 with its ID cut off")
+eq(Store.KeysFor(head .. ":2:12718"), nil, "  nor a count of 2 with one ID")
+eq(Store.KeysFor(head .. ":-1"), nil, "  nor a negative count")
+eq(Store.KeysFor(head .. ":1:"), nil, "  nor an empty ID")
+base, variant = Store.KeysFor(head .. ":0")
+check(base == 15211 and variant == nil, "a count of 0 asks for its item")
+base, variant = Store.KeysFor(head .. ":1:12718")
+check(base == 15211 and variant == Store.Key(15211, 12718), "  and a count of 1 that ends the string, for its variant")
 
 -- The merge rule.
 check(Store.Beats({ t = 2, by = "B" }, { t = 1, by = "A" }), "the newer batch wins")
