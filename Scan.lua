@@ -346,7 +346,7 @@ function Scan.Status()
     if pending then
         text = "Waiting out the cancelled scan: " .. clock(Scan.PendingIn())
     elseif wait > 0 then
-        text = "Next full scan in " .. clock(wait)
+        text = "Next scan available in " .. clock(wait)
     else
         text = "Ready for a full scan"
         local other = Scan.OtherAsked()
@@ -410,7 +410,7 @@ function Scan.ShowTooltip(owner)
     tt:AddDoubleLine("Last full scan", when, 1, 0.82, 0, 1, 1, 1)
     if S.phase == "idle" then
         local wait = Scan.WaitIn()
-        tt:AddDoubleLine("Next full scan", wait > 0 and ("in " .. clock(wait)) or "now", 1, 0.82, 0, 1, 1, 1)
+        tt:AddDoubleLine("Next scan available", wait > 0 and ("in " .. clock(wait)) or "now", 1, 0.82, 0, 1, 1, 1)
         local other = Scan.OtherAsked()
         if other then
             tt:AddLine(string.format("Auctionator asked %d min ago: the server may not answer.",
