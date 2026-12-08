@@ -342,11 +342,24 @@ A third-party guide (wowfah.com) gives their cut as 15 %. No API names the open 
 (dump 71309, `Blizzard_AuctionHouseUI`). Whether their listings are separate from the faction
 houses' is the owner's to answer. **Until then, Glass House only trusts the faction houses:**
 - **Detecting the house:** at `AUCTION_HOUSE_SHOW`, the auctioneer's NPC ID is read from
-  `UnitGUID("npc")`. To verify in game that "npc" is set then. A Blackwater ID, or no NPC at all,
-  means a house that isn't verified.
-- **There, the scan is refused:** "Glass House scans at a faction auction house only, for now".
-  So a separate neutral market can never be mixed into `ruleset:faction`. The same check fixes
-  M2's merged scan.
+  `UnitGUID("npc")`. To verify in game that "npc" is set then.
+- **Only positively identified faction auctioneers count.** The list holds the auctioneers in the
+  six faction capitals: Wowhead's and those the addon is seen opening in game, the owner's
+  included. Anything else is unverified: a Blackwater ID, an unclassified one (Forever's Zelena
+  Favorbreeze, 257037, for example), or no NPC at all. Codex on #19: a blocklist would trust the
+  unclassified ones.
+- **At an unverified house, the scan is refused:** "Glass House scans at a faction auction house
+  only, for now (auctioneer 257037)". The ID in the message makes a missing faction auctioneer
+  quick to add. A separate neutral market can't be mixed into `ruleset:faction`. The same check
+  fixes M2's merged scan.
+- **Each batch records its auctioneer:** `npc` in the batch record, which costs nothing per key.
+  The new comparisons (profit, AH vs vendor, the craft profit's price inputs) use only prices
+  whose batch has a verified faction `npc`. `GetPrice` keeps its contract and returns any price,
+  as `docs/API.md` says.
+- **The two pre-release batches** (the owner's scans of 2026-12-07 and -08, saved before batches
+  recorded `npc`) are marked once by a migration, from where the owner says they were taken.
+  Glass House hasn't been released, so no other client has such batches. A batch without `npc`
+  after that migration is left out of the comparisons.
 - **The cut is the faction house's 5 %,** since every saved price comes from one. The profit and
   AH-vs-vendor lines describe the faction market, wherever the player stands. #15's posting guard
   must detect the house too, and use 15 % at Blackwater or stay off there; #15 decides which.
@@ -381,7 +394,10 @@ content frame is parented to the AH frame. The small button by the gold stays ou
   - `UnitGUID("npc")` names the auctioneer at `AUCTION_HOUSE_SHOW` (the house detection);
   - Bugsy clean.
 - **Tests:**
-  - a scan refused at a Blackwater auctioneer and with no NPC, allowed at a faction one;
+  - a scan refused at a Blackwater auctioneer, at an unclassified one (257037) and with no NPC,
+    and allowed at a listed faction one;
+  - a batch without a verified `npc` whose price survives a later verified scan: still returned
+    by `GetPrice`, and left out of profit and AH vs vendor;
   - admission and order, including ties at the 8th slot, a fixed 8-slot array, and the target
     `ceil(3Q/20)` with a partial last auction;
   - Q = 1, a single auction, fewer than T units in 8 auctions, a count over 65 535, A
