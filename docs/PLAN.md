@@ -374,14 +374,18 @@ content frame is parented to the AH frame. The small button by the gold stays ou
 - `GetMarket(item) → marketCopper, quantity, auctions, seenAt` for the base key; nil without stats.
   `marketCopper` is whole copper, and nil when saturated (over ~163x the lowest), while quantity
   and auctions still return.
+- `GetPrice` gains a **fifth return, `verified`**: true when the price's batch has a verified
+  faction `npc`. It's an addition: the first four returns and their meaning don't change, and a
+  caller reading four values sees nothing new (Codex on #19).
 - `GetCraftCost(item) → copperPerItem, complete, spellID`: the cheapest maker per item made, as the
-  tooltip computes it.
-  - `complete = false` means a lower bound, with a reagent unpriced.
+  tooltip computes it, from verified reagent prices only.
+  - `complete = false` means a lower bound: a reagent is unpriced, or its price isn't verified.
   - nil when no LibForeverRecipes copy with yields is loaded, no maker has a known fixed yield, or
     no reagent has a price.
 - **Profit and AH vs vendor aren't new values.** They're arithmetic on `GetPrice`,
-  `GetCraftCost`, the client's own `sellPrice` and the auction house's cut. `docs/API.md` gives
-  the cut and the formulas, and no function duplicates them.
+  `GetCraftCost`, the client's own `sellPrice` and the faction house's 5 % cut. `docs/API.md` gives
+  the formulas, the same rule the tooltip follows: they apply only to a `GetPrice` with
+  `verified = true` and a complete `GetCraftCost`. No function duplicates them.
 
 **Verification:**
 - **In game:**
@@ -397,7 +401,8 @@ content frame is parented to the AH frame. The small button by the gold stays ou
   - a scan refused at a Blackwater auctioneer, at an unclassified one (257037) and with no NPC,
     and allowed at a listed faction one;
   - a batch without a verified `npc` whose price survives a later verified scan: still returned
-    by `GetPrice`, and left out of profit and AH vs vendor;
+    by `GetPrice` with `verified = false`, left out of profit and AH vs vendor, and an unpriced
+    reagent for `GetCraftCost`;
   - admission and order, including ties at the 8th slot, a fixed 8-slot array, and the target
     `ceil(3Q/20)` with a partial last auction;
   - Q = 1, a single auction, fewer than T units in 8 auctions, a count over 65 535, A
