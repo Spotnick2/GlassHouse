@@ -312,16 +312,17 @@ day when it isn't today: "yesterday 18:52", "Mon 18:52".
 the headroom. So Glass House doesn't embed it: it reads `LibStub("LibForeverRecipes-1.0", true)`
 when it draws the line. Today ParsePartout loads it on the owner's client. The owner can instead
 choose to embed it and accept ~4 MB.
-- **Only a copy with yields counts.** The newest loaded copy must be at least the revision that
-  adds `yield` (LibForeverRecipes#9). ParsePartout pins r4, which has none. Without such a copy,
+- **Only a copy with yields counts:** `Revision() >= 5`. r5 added `yield` (LibForeverRecipes#9,
+  GlassHouse#20). ParsePartout pins r4 until ParsePartout#121 ships. Without such a copy,
   the designer's switch is greyed out: "needs LibForeverRecipes with yields (another addon loads
   it)". That covers both a missing library and an older one (Codex on #19).
 - **Per item made, then the cheapest:** each maker's reagent cost (count × lowest price) is divided
   by its own yield, and then the cheapest maker per item wins. Enchants (no `makes`) are skipped.
-- **The yield isn't in the library yet** (the TSV has no such column). It comes from the client's
-  SpellEffect table: effect 24 Create Item, its base points. A maker whose yield varies (spell
-  3931, for example) or isn't known shows no line. That's a LibForeverRecipes issue, a `yield`
-  field, nil when it varies.
+- **The yield is r5's `yield`:** how many one craft makes, checked in game against
+  `C_TradeSkillUI.GetRecipeSchematic` for all 2 000 recipes on 71309. Every recipe that makes an
+  item has a count. The 7 whose count varies (all Engineering, e.g. Coarse Dynamite 3931: 1 to 3)
+  have `yield = nil` and a `yieldrange` instead. Those 7 show no line: the client gives only the
+  bounds, not how the count falls between them.
 - **Unpriced reagents** (thread, vials and flux are rarely on the AH): such a maker's cost reads
   "at least 8g 02s (1 reagent unpriced)". If a partial cost could beat the best fully priced maker,
   the line shows that lower bound and **no profit**.
@@ -388,7 +389,8 @@ content frame is parented to the AH frame. The small button by the gold stays ou
   - the ratio's bounds (1.0x, 163x, code 1023 saturated, rounding) and the 53-bit maximum;
   - 1 unit at 1g under 199 at 10g: the sample averages exactly 97 000 copper before packing, and
     decodes to 97 213 (ratio 456, within the ±0.25 %), not a capped figure;
-  - `GetCraftCost` nil without a yield-capable library, and the switch greyed out for r4;
+  - `GetCraftCost` nil below r5 and for a varying maker (3931), and the switch greyed out for r4;
+  - with r5 loaded: `Recipe(3920).yield == 200` costed per shot, and `Recipe(25124).yield == 1`;
   - stats cleared by a price-only merge, and kept when the older price wins;
   - a logout after one slice, with a base key's stats written by `Finish`;
   - craft costs compared per item made, a variable yield hidden, and a partial cost that beats
