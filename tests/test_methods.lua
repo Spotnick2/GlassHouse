@@ -62,12 +62,12 @@ local function tipHas(left, right)
     return false
 end
 check(GameTooltip:GetOwner() == button and tipHas("Last full scan", "just now"), "  its tooltip says when the last scan was")
-check(tipHas("Next full scan", "in " .. GlassHouse.Scan.Clock(left)), "  and when the next can be")
+check(tipHas("Next scan available", "in " .. GlassHouse.Scan.Clock(left)), "  and when the next can be")
 WoW.advance(61)
 GameTooltip:Show()
 GlassHouse.Scan.UpdateUI()
 local later = GlassHouse.Scan.Clock(left - 61)
-check(tipHas("Next full scan", "in " .. later) and button:GetText() == later, "  both count down while shown")
+check(tipHas("Next scan available", "in " .. later) and button:GetText() == later, "  both count down while shown")
 button._scripts.OnLeave(button)
 WoW.epoch = WoW.epoch + 15 * 60
 GlassHouse.Scan.UpdateUI()

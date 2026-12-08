@@ -89,7 +89,7 @@ end
 -- The throttle: 15 minutes after the last answered scan, ours or Auctionator's.
 ok, why = Scan.Start()
 check(not ok and why:find("next in 15 min", 1, true), "a scan right after the last is refused")
-check(Scan.Status():find("Next full scan in 15:00", 1, true), "  the status line says when, to the second")
+check(Scan.Status():find("Next scan available in 15:00", 1, true), "  the status line says when, to the second")
 eq(Scan.Clock(754), "12:34", "the countdown reads minutes and seconds")
 eq(Scan.Clock(0.2), "0:01", "  rounded up")
 WoW.epoch = WoW.epoch + 15 * 60
@@ -192,7 +192,7 @@ WoW.advance(70)                               -- past the first call's old timer
 WoW.ah.live = true
 WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 eq(Scan.ReadyIn(), 15 * 60, "  the second cancelled call's late answer still counts")
-check(Scan.Status():find("Next full scan in 15:00", 1, true), "  and the button waits")
+check(Scan.Status():find("Next scan available in 15:00", 1, true), "  and the button waits")
 WoW.advance(91)
 
 -- Closed during the save: the save runs to the end.

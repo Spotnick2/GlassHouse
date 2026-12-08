@@ -48,7 +48,7 @@ local function status()
     local n, batches = Store.Count(p)
     local newest = Store.Newest(p)
     local wait = Scan.ReadyIn()
-    say(string.format("%s: %d prices from %d scan%s%s. Next full scan: %s.", p, n, batches, batches == 1 and "" or "s",
+    say(string.format("%s: %d prices from %d scan%s%s. Next scan available: %s.", p, n, batches, batches == 1 and "" or "s",
         newest and (", the newest " .. GH.Ago(newest.t)) or "",
         wait > 0 and string.format("in %d min", math.ceil(wait / 60)) or "ready"))
     -- The addon's memory, garbage included (the plan's target: about 3 MB at rest).
