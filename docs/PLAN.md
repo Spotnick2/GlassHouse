@@ -339,8 +339,20 @@ same comparison.
 - Everlook: 9857.
 
 A third-party guide (wowfah.com) gives their cut as 15 %. No API names the open house or its cut
-(dump 71309, `Blizzard_AuctionHouseUI`). Whether their listings are separate from the faction
-houses' is the owner's to answer. **Until then, Glass House only trusts the faction houses:**
+(dump 71309, `Blizzard_AuctionHouseUI`).
+
+**Whether a goblin house's `ReplicateItems` returns the faction's rows is open.**
+- **The owner (2026-12-08):** "The goblin auction houses looked like the same AH to me, not
+  neutral in Forever. There were way too many items to be a neutral one."
+- **Two sites built on Blizzard's published auction data** (umbralmarket.com, wowfah.com) report
+  separate Blackwater listings.
+- **Neither shows which rows the client's call returns at a goblin auctioneer.** The test is
+  listing identity, as in the M1 market probe: one identifiable auction posted at a capital, then
+  looked for in a goblin house's results, and one posted at a goblin house, looked for in a
+  capital's.
+
+**Until it's measured, Glass House only trusts the faction houses.** If the test shows the same
+rows, the checks below are dropped, and the API keeps only the plain formulas:
 - **Detecting the house:** at `AUCTION_HOUSE_SHOW`, the auctioneer's NPC ID is read from
   `UnitGUID("npc")`. To verify in game that "npc" is set then.
 - **Only positively identified faction auctioneers count.** The list holds the auctioneers in the
@@ -357,15 +369,14 @@ houses' is the owner's to answer. **Until then, Glass House only trusts the fact
   whose batch has a verified faction `npc`. `GetPrice` keeps its contract and returns any price,
   as `docs/API.md` says.
 - **The two pre-release batches** (the owner's scans of 2026-12-07 and -08, saved before batches
-  recorded `npc`) are marked once by a migration, from where the owner says they were taken.
-  Glass House hasn't been released, so no other client has such batches. A batch without `npc`
-  after that migration is left out of the comparisons.
+  recorded `npc`) were taken at Undercity and Orgrimmar (owner, 2026-12-08). A one-time migration
+  marks them as faction batches. Glass House hasn't been released, so no other client has such
+  batches. A batch without `npc` after that migration is left out of the comparisons.
 - **The cut is the faction house's 5 %,** since every saved price comes from one. The profit and
   AH-vs-vendor lines describe the faction market, wherever the player stands. #15's posting guard
   must detect the house too, and use 15 % at Blackwater or stay off there; #15 decides which.
-- **If the owner confirms a separate neutral market,** it becomes its own partition
-  (`ruleset:Neutral`, with a 15 % cut) in a later issue. If it's the same market, the block is
-  lifted and the cut becomes per house.
+- **If the listing test shows a separate market,** it becomes its own partition
+  (`ruleset:Neutral`, with a 15 % cut) in a later issue.
 
 **The tab's placement:** it's created once, after `AuctionHouseFrame` and its tabs exist. Its
 content frame is parented to the AH frame. The small button by the gold stays outside that frame.
