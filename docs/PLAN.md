@@ -117,8 +117,9 @@ simple claim exchange (F3).
   (never seen) counts toward the base key only. A suffix listing updates **both** its exact key and
   the base key (all-variants minimum). An exact link with no exact price shows the base price
   labelled "any variant".
-- No quantity, smoothing or per-day history in v1 (no consumer). SavedVariables = the numeric
-  tables as they are; a blob form only if milestone-1 load times say so.
+- Quantity, auctions and a market value per base key arrive with #14 (`stats`, below). No
+  smoothing or per-day history in v1. SavedVariables = the numeric tables as they are; a blob form
+  only if milestone-1 load times say so.
 - Merge rule (local scan, sync, guild): newer `t` wins; equal `t` → the lower scanner name wins, so
   both accounts converge regardless of arrival order. Identical replays change nothing.
 
@@ -209,7 +210,216 @@ Other addons read the prices, not only the tooltip: the owner's crafting cost is
   whole recipe list in a frame.
 
 ### Options
-LibGlass panel with every opt-in switch (all off), `/gh` slash commands.
+`/gh` slash commands, and the options panel below (#14). Every shared feature's switch is off by
+default.
+
+### The Glass House tab, the tooltip designer and market stats (#14, owner 2026-12-07)
+**Codex consensus** (gpt-6.2-astra, high, 3 rounds, CONSENSUS: YES, 2026-12-08). What changed
+because of it:
+- LibForeverRecipes is not embedded: it would take ~0.9 MB of the headroom (F1);
+- each auction counts at most 65 535 units, and Q and A are capped while staging (F2, F8);
+- a fixed 8-slot sample with one tie rule, and a partial last auction (F3);
+- the value is finalized in the budgeted merge, and a warm-scan peak is measured (F4);
+- stats decode against the base price, and are owned by the winning merge branch (F5);
+- craft cost is compared per item made, and a partial cost shows no profit (F6);
+- the tab's placement and an in-game taint check (F7).
+
+**Measured at rest (2026-12-08):** 1.8 MB in game (`GetAddOnMemoryUsage`, garbage included) for
+23 317 prices from one scan, against the ≤ ~3 MB target. That leaves ~1.2 MB for everything below.
+
+**The tab.** LibAHTab-1-0 (MIT, TheMouseNest/LibAHTab, revision 5; Auctionator and TSM embed it,
+and it handles Forever's `WOW_PROJECT_CAMELOT`) is embedded as a pinned external. Glass House calls
+`CreateTab("GlassHouse", frame, "Glass House")` at the first `AUCTION_HOUSE_SHOW`. LibStub shares
+a copy another addon already loaded. The tab holds:
+- the scan: a large button, the bar, Cancel, the last scan's summary (prices, items, variants,
+  auctions read, gear rows without a link);
+- later, sync and guild status (M3, M5).
+
+The small button by the gold stays until the owner decides.
+
+**The options panel.** A frame of our own in LibGlass's material: LibGlass has no option widgets.
+It opens from the tab and from `/gh options`. Its tooltip page follows AltStable's "Item tooltips"
+page (`SheetUI.lua` #304/#403): switches on the left, and on the right a **preview drawn by the
+same function as the real tooltip**, `Tooltip.Render(tooltip, item, settings, values)`. The
+preview passes fixed example values, so every line shows even with no prices saved. The settings
+are `GH.db.settings.lines`:
+
+| Line | Default | Example |
+|---|---|---|
+| Lowest price, with its age | on | `Auction (3 h ago)  12g 34s` |
+| Stack price | with Shift (off / Shift / always) | `  a stack of 20  246g 80s` |
+| Market value | off | `Market value  13g 10s` |
+| Quantity and auctions | off | `212 available in 14 auctions` |
+| Craft cost and profit | off | `Craft cost 8g 02s · profit 3g 70s` |
+| AH vs vendor | off | `Vendor 1g 50s (more than the AH's 1g 20s after the cut)` |
+
+The off defaults are the owner's ("we'll readjust after usage"). The last scan's time shows a
+day when it isn't today: "yesterday 18:52", "Mon 18:52".
+
+**Market stats: computed during the read, base item keys only.**
+- **Quantity Q and auctions A:** streamed per base key into one staging number,
+  `Q * 2^20 + A`. Both are capped while staging, not only when saved: Q at 2^23 − 1 and A at
+  2^20 − 1, each before it's packed, so neither field can corrupt the other (Codex F8: an
+  uncapped Q ≥ 2^33 loses A's low bit). The cap doesn't change the market value: at Q = 2^23 − 1
+  the target T is already 1 258 292 units, more than 8 clipped auctions can hold (524 280).
+- **A row is checked before it's sampled.** A unit price over the 37-bit limit is skipped there,
+  with the existing check, instead of at commit.
+- **The cheapest K = 8 auctions per base key,** kept sorted, ascending, in a fixed array of 8 packed
+  numbers `unit * 2^16 + min(count, 65535)`. A row is admitted when its packed number is below the
+  8th. It's shifted into place within slots 1-8, so the array never grows to 9. The same
+  comparison serves admission and order, so at an equal price the smaller stack comes first,
+  deterministically. A rejected row costs one comparison.
+- **Market value:** the target is `T = ceil(3 * Q / 20)` units, the cheapest 15 % of Q.
+  - Walk the 8 in order, taking whole auctions until the last one supplies only the units still
+    needed. The value is the cost of the units taken divided by the units taken.
+  - When the 8 hold fewer than T units (an item listed one at a time in many auctions, such as
+    gear), it's their weighted average.
+  - **The stated definition:** "the cheapest 15 % of the quantity, from at most the cheapest 8
+    auctions, each counting at most 65 535 units". Q = 1, or a single auction, gives its unit price.
+  - A lone cheap auction of 1 among 200 units still sets the lowest price, while the market value
+    stays near the rest.
+- **When it's computed:** each base key's value is finalized in the budgeted merge, when that key
+  is merged, never in a separate pass over every array.
+- **Transient memory:** about 7 200 arrays, ~1.3 MB estimated, plus their key table and the Q/A
+  staging. At the end of a repeat scan's read, everything is live together: saved prices, saved
+  stats, staged minima, Q/A and the arrays. That point is measured against twice the same run's
+  idle memory.
+- **Saved:** `stats[partition][key]` holds one number per base key:
+  `ratio * 2^43 + Q * 2^20 + A` (10 + 23 + 20 bits; the maximum is exactly 2^53 − 1, which the
+  probe saved and reloaded exactly).
+  - `ratio = round(log(market / lowest) / log(1.005))`; never negative, since the market value
+    can't be below the lowest.
+  - Codes 0..1022 decode as `round(lowest * 1.005^ratio)` copper: within ±0.25 % before rounding, up
+    to ~163x the lowest. That's enough for one cheap auction under an ordinary market: 1 unit at 1g
+    under 199 at 10g averages 9g 70s and decodes to 9g 72s 13c (Codex on #19; an 8-bit ratio capped it at 3.57x).
+  - **Code 1023 means saturated:** over ~163x the lowest. There is then no market value: the API
+    returns nil for it, and the tooltip reads "Market value: over 163x the lowest". #15's buy
+    guard has no market value to compare and doesn't warn.
+  - "Lowest" is always the **base key's own** price, never a variant's, even for a link with an
+    exact variant price.
+  - Estimated at ~0.4 MB on top of the 1.8 MB.
+- **They belong to the price's batch.** `Commit:Merge(key, copper, stats)` writes or clears
+  `stats[key]` only in the branch where its price wins. A merge that keeps the older price keeps
+  the older stats. One that writes a price without stats (an import that carries none) clears them.
+  - Both `Step` and logout's synchronous `Finish` pass the staged stats to that branch.
+  - Refcounts keep counting prices alone.
+  - M3 and M5 carry the stats number with each base row.
+- The tooltip and API read `stats` only for the base key. A variant's link shows its item's
+  figures, labelled "any variant" as the price is.
+
+**Craft cost and profit: optional, not embedded.** LibForeverRecipes' data costs about 0.9 MB
+(Codex, 32-bit Lua 5.1: 936 KiB loaded, 1 093 KiB once `Makers()` built its index). That's most of
+the headroom. So Glass House doesn't embed it: it reads `LibStub("LibForeverRecipes-1.0", true)`
+when it draws the line. Today ParsePartout loads it on the owner's client. The owner can instead
+choose to embed it and accept ~4 MB.
+- **Only a copy with yields counts:** `Revision() >= 5`. r5 added `yield` (LibForeverRecipes#9,
+  GlassHouse#20). ParsePartout pins r4 until ParsePartout#121 ships. Without such a copy,
+  the designer's switch is greyed out: "needs LibForeverRecipes with yields (another addon loads
+  it)". That covers both a missing library and an older one (Codex on #19).
+- **Per item made, then the cheapest:** each maker's reagent cost (count × lowest price) is divided
+  by its own yield, and then the cheapest maker per item wins. Enchants (no `makes`) are skipped.
+- **The yield is r5's `yield`:** how many one craft makes, checked in game against
+  `C_TradeSkillUI.GetRecipeSchematic` for all 2 000 recipes on 71309. Every recipe that makes an
+  item has a count. The 7 whose count varies (all Engineering, e.g. Coarse Dynamite 3931: 1 to 3)
+  have `yield = nil` and a `yieldrange` instead. Those 7 show no line: the client gives only the
+  bounds, not how the count falls between them.
+- **Unpriced reagents** (thread, vials and flux are rarely on the AH): such a maker's cost reads
+  "at least 8g 02s (1 reagent unpriced)". If a partial cost could beat the best fully priced maker,
+  the line shows that lower bound and **no profit**.
+- **Profit** = AH lowest × 0.95 − the cheapest cost per item, only from a fully priced maker.
+
+**AH vs vendor.** The vendor price is `C_Item.GetItemInfo`'s `sellPrice` (index 11; nil until
+cached, then the line waits; 0 means it can't be sold, no line). It's set against
+`lowest × 0.95`, and "vendor it" shows when the vendor pays more. #15's posting guard reads the
+same comparison.
+
+**Which auction house (Codex on #19; settled 2026-12-08).** The goblin houses are a separate market.
+- **Sources:**
+  - conquestcapped.com's Forever auction house guide (the owner's link): "Gadgetzan, Booty Bay,
+    and Everlook run a separate house that both factions can use", the Blackwater Auction House;
+    "A Horde character sees only Horde listings" at a capital.
+  - umbralmarket.com and wowfah.com, both built on Blizzard's published auction data, also show
+    separate Blackwater listings.
+  - The owner accepted it, after first finding the goblin houses looked as full as a capital's.
+- **The cut:** 15 % at Blackwater against 5 % at a faction house, and a deposit five times
+  higher (the guide, from the client's tables).
+- **The auctioneers:** Wowhead Forever lists them in Booty Bay (9858, 15681, 15677, 258878),
+  Gadgetzan (8661) and Everlook (9857). The guide adds Valanaar on Zephras Isle, friendly to both
+  factions, and the owner has seen one in the new goblin town in Riverglades. No API names the
+  open house: neither the 71309 dump nor `Blizzard_AuctionHouseUI` does.
+
+**v1 scans the faction houses only:**
+- **Detecting the house:** at `AUCTION_HOUSE_SHOW`, the auctioneer's NPC ID is read from
+  `UnitGUID("npc")`. To verify in game that "npc" is set then.
+- **Only positively identified faction auctioneers count.** The list holds the auctioneers of the
+  six faction capitals: Wowhead's, and those the addon is seen opening in game, the owner's
+  Undercity and Orgrimmar ones included. Anything else is refused: a Blackwater ID, an
+  unclassified one (Forever's Zelena Favorbreeze 257037, Valanaar, the Riverglades one), or no
+  NPC at all. Codex on #19: a blocklist would trust the unclassified ones.
+- **The refusal:** "Glass House scans at a faction auction house only, for now (auctioneer
+  257037)". The ID in the message makes a missing faction auctioneer quick to add. The same check
+  fixes M2's merged scan.
+- **So every saved price is a faction price.** The owner's two pre-release scans were taken at
+  Undercity and Orgrimmar, and later scans pass the check. Batches therefore need no house record,
+  `GetPrice` no `verified` return, and the comparisons no filter. Those were proposed while the
+  pre-release scans' origin was unknown.
+- **The cut is the faction houses' 5 %.** The profit and AH-vs-vendor lines describe the faction
+  market, wherever the player stands. #15's posting guard must detect the house too, and use 15 %
+  at Blackwater or stay off there.
+- **Blackwater as its own market** (`ruleset:Blackwater`, both factions, 15 %) is after v1:
+  #21.
+- **The Black Market Auction House** (the owner, 2026-12-08) is a separate system:
+  - its own window (`Blizzard_BlackMarketUI`), events (`BLACK_MARKET_OPEN`/`CLOSE`) and API
+    (`C_BlackMarket.GetNumItems`, `GetItemInfoByIndex`, `ItemPlaceBid`), all in the 71309 dump;
+  - `AUCTION_HOUSE_SHOW` doesn't fire there, so the scan button never shows and `ReplicateItems`
+    isn't involved;
+  - its few bid-only items aren't market prices. Reading its list is a separate idea, not in v1.
+
+**The tab's placement:** it's created once, after `AuctionHouseFrame` and its tabs exist. Its
+content frame is parented to the AH frame. The small button by the gold stays outside that frame.
+
+**API v1 additions** (`docs/API.md`, nothing existing changes). #14 asks for every new value:
+- `GetMarket(item) → marketCopper, quantity, auctions, seenAt` for the base key; nil without stats.
+  `marketCopper` is whole copper, and nil when saturated (over ~163x the lowest), while quantity
+  and auctions still return.
+- `GetCraftCost(item) → copperPerItem, complete, spellID`: the cheapest maker per item made, as the
+  tooltip computes it.
+  - `complete = false` means a lower bound, with a reagent unpriced.
+  - nil when no LibForeverRecipes copy with yields is loaded, no maker has a known fixed yield, or
+    no reagent has a price.
+- **Profit and AH vs vendor aren't new values.** They're arithmetic on `GetPrice`,
+  `GetCraftCost`, the client's own `sellPrice` and the faction houses' 5 % cut. `docs/API.md`
+  gives the formulas, with the tooltip's rule: profit only from a complete `GetCraftCost`. No
+  function duplicates them.
+
+**Verification:**
+- **In game:**
+  - at rest, after a scan with stats, ≤ ~3 MB;
+  - a warm (repeat) scan's peak at the end of the read, against twice that run's idle memory;
+  - its worst frame time, against budget + 5 ms (the probe saw 7.5 ms max before stats);
+  - market value against the lowest price on a few items checked by hand;
+  - taint: open the Glass House tab, go back to Buy and Sell, close the AH, then use the bags in
+    combat;
+  - `UnitGUID("npc")` names the auctioneer at `AUCTION_HOUSE_SHOW` (the house detection);
+  - Bugsy clean.
+- **Tests:**
+  - a scan refused at a Blackwater auctioneer, at an unclassified one (257037) and with no NPC,
+    and allowed at a listed faction one;
+  - admission and order, including ties at the 8th slot, a fixed 8-slot array, and the target
+    `ceil(3Q/20)` with a partial last auction;
+  - Q = 1, a single auction, fewer than T units in 8 auctions, a count over 65 535, A
+    saturating without carrying into Q, and Q at its cap with an odd A kept exact;
+  - the ratio's bounds (1.0x, 163x, code 1023 saturated, rounding) and the 53-bit maximum;
+  - 1 unit at 1g under 199 at 10g: the sample averages exactly 97 000 copper before packing, and
+    decodes to 97 213 (ratio 456, within the ±0.25 %), not a capped figure;
+  - `GetCraftCost` nil below r5 and for a varying maker (3931), and the switch greyed out for r4;
+  - with r5 loaded: `Recipe(3920).yield == 200` costed per shot, and `Recipe(25124).yield == 1`;
+  - stats cleared by a price-only merge, and kept when the older price wins;
+  - a logout after one slice, with a base key's stats written by `Finish`;
+  - craft costs compared per item made, a variable yield hidden, and a partial cost that beats
+    the complete one showing no profit;
+  - the preview and the real tooltip drawing identical lines from the same values;
+  - each line's switch.
 
 ### Repo skeleton (from GuildSpy)
 TOC `## Interface: 16001`, `X-Curse-Project-ID: 1857732`; `.pkgmeta` externals pinned (LibGlass
