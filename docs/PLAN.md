@@ -258,10 +258,10 @@ day when it isn't today: "yesterday 18:52", "Mon 18:52".
 
 **Market stats: computed during the read, base item keys only.**
 - **Quantity Q and auctions A:** streamed per base key into one staging number,
-  `Q * 2^20 + A`. Both are capped while staging, not only when saved: Q at 2^25 − 1 and A at
+  `Q * 2^20 + A`. Both are capped while staging, not only when saved: Q at 2^23 − 1 and A at
   2^20 − 1, each before it's packed, so neither field can corrupt the other (Codex F8: an
-  uncapped Q ≥ 2^33 loses A's low bit). The cap doesn't change the market value: at Q = 2^25 − 1
-  the target T is already 5 033 165 units, more than 8 clipped auctions can hold (524 280).
+  uncapped Q ≥ 2^33 loses A's low bit). The cap doesn't change the market value: at Q = 2^23 − 1
+  the target T is already 1 258 292 units, more than 8 clipped auctions can hold (524 280).
 - **A row is checked before it's sampled.** A unit price over the 37-bit limit is skipped there,
   with the existing check, instead of at commit.
 - **The cheapest K = 8 auctions per base key,** kept sorted, ascending, in a fixed array of 8 packed
@@ -285,12 +285,16 @@ day when it isn't today: "yesterday 18:52", "Mon 18:52".
   stats, staged minima, Q/A and the arrays. That point is measured against twice the same run's
   idle memory.
 - **Saved:** `stats[partition][key]` holds one number per base key:
-  `ratio * 2^45 + min(Q, 2^25 − 1) * 2^20 + A` (8 + 25 + 20 bits; the maximum is exactly 2^53 − 1,
-  which the probe saved and reloaded exactly).
-  - `ratio = round(log(market / lowest) / log(1.005))`, clamped to 0..255; never negative, since
-    the market value can't be below the lowest.
-  - It decodes as `round(lowest * 1.005^ratio)` copper, within ±0.25 % before rounding, and capped at
-    3.567x the lowest (code 255).
+  `ratio * 2^43 + Q * 2^20 + A` (10 + 23 + 20 bits; the maximum is exactly 2^53 − 1, which the
+  probe saved and reloaded exactly).
+  - `ratio = round(log(market / lowest) / log(1.005))`; never negative, since the market value
+    can't be below the lowest.
+  - Codes 0..1022 decode as `round(lowest * 1.005^ratio)` copper: within ±0.25 % before rounding, up
+    to ~163x the lowest. That's enough for one cheap auction under an ordinary market: 1 unit at 1g
+    under 199 at 10g keeps its 9g 70s (Codex on #19; an 8-bit ratio capped it at 3.57x).
+  - **Code 1023 means saturated:** over ~163x the lowest. There is then no market value: the API
+    returns nil for it, and the tooltip reads "Market value: over 163x the lowest". #15's buy
+    guard has no market value to compare and doesn't warn.
   - "Lowest" is always the **base key's own** price, never a variant's, even for a link with an
     exact variant price.
   - Estimated at ~0.4 MB on top of the 1.8 MB.
@@ -306,9 +310,12 @@ day when it isn't today: "yesterday 18:52", "Mon 18:52".
 **Craft cost and profit: optional, not embedded.** LibForeverRecipes' data costs about 0.9 MB
 (Codex, 32-bit Lua 5.1: 936 KiB loaded, 1 093 KiB once `Makers()` built its index). That's most of
 the headroom. So Glass House doesn't embed it: it reads `LibStub("LibForeverRecipes-1.0", true)`
-when it draws the line. Today ParsePartout loads it on the owner's client. Without it, the
-designer's switch is greyed out, with "needs LibForeverRecipes (another addon loads it)". The owner
-can instead choose to embed it and accept ~4 MB.
+when it draws the line. Today ParsePartout loads it on the owner's client. The owner can instead
+choose to embed it and accept ~4 MB.
+- **Only a copy with yields counts.** The newest loaded copy must be at least the revision that
+  adds `yield` (LibForeverRecipes#9). ParsePartout pins r4, which has none. Without such a copy,
+  the designer's switch is greyed out: "needs LibForeverRecipes with yields (another addon loads
+  it)". That covers both a missing library and an older one (Codex on #19).
 - **Per item made, then the cheapest:** each maker's reagent cost (count × lowest price) is divided
   by its own yield, and then the cheapest maker per item wins. Enchants (no `makes`) are skipped.
 - **The yield isn't in the library yet** (the TSV has no such column). It comes from the client's
@@ -328,10 +335,18 @@ same comparison.
 **The tab's placement:** it's created once, after `AuctionHouseFrame` and its tabs exist. Its
 content frame is parented to the AH frame. The small button by the gold stays outside that frame.
 
-**API v1 additions** (`docs/API.md`, nothing existing changes):
-`GetMarket(item) → marketCopper, quantity, auctions, seenAt` for the base key, nil without stats.
-The market value is whole copper and capped at 3.567x the lowest, and `docs/API.md` says so. Craft
-cost stays the consumer's: it has the recipes and the prices.
+**API v1 additions** (`docs/API.md`, nothing existing changes). #14 asks for every new value:
+- `GetMarket(item) → marketCopper, quantity, auctions, seenAt` for the base key; nil without stats.
+  `marketCopper` is whole copper, and nil when saturated (over ~163x the lowest), while quantity
+  and auctions still return.
+- `GetCraftCost(item) → copperPerItem, complete, spellID`: the cheapest maker per item made, as the
+  tooltip computes it.
+  - `complete = false` means a lower bound, with a reagent unpriced.
+  - nil when no LibForeverRecipes copy with yields is loaded, no maker has a known fixed yield, or
+    no reagent has a price.
+- **Profit and AH vs vendor aren't new values.** They're arithmetic on `GetPrice`,
+  `GetCraftCost`, the client's own `sellPrice` and the auction house's cut. `docs/API.md` gives
+  the cut and the formulas, and no function duplicates them.
 
 **Verification:**
 - **In game:**
@@ -347,7 +362,9 @@ cost stays the consumer's: it has the recipes and the prices.
     `ceil(3Q/20)` with a partial last auction;
   - Q = 1, a single auction, fewer than T units in 8 auctions, a count over 65 535, A
     saturating without carrying into Q, and Q at its cap with an odd A kept exact;
-  - the ratio's bounds (1.0x, the 3.567x cap, rounding) and the 53-bit maximum;
+  - the ratio's bounds (1.0x, 163x, code 1023 saturated, rounding) and the 53-bit maximum;
+  - 1 unit at 1g under 199 at 10g: the market value decodes to 9g 70s, not a capped figure;
+  - `GetCraftCost` nil without a yield-capable library, and the switch greyed out for r4;
   - stats cleared by a price-only merge, and kept when the older price wins;
   - a logout after one slice, with a base key's stats written by `Finish`;
   - craft costs compared per item made, a variable yield hidden, and a partial cost that beats
