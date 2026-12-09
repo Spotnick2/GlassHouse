@@ -163,7 +163,11 @@ end
 -- (docs/PLAN.md "Market stats").
 local Q_UNIT, Q_MAX, A_MAX = 2 ^ 20, Store.Q_MAX, Store.A_MAX
 local function tally(itemID, count)
-    local s = S.supply[itemID] or 0
+    local s = S.supply[itemID]
+    if not s then
+        s = 0
+        S.items = S.items + 1
+    end
     local a = s % Q_UNIT
     local q = (s - a) / Q_UNIT + count
     if q > Q_MAX then q = Q_MAX end
@@ -320,9 +324,8 @@ end
 -- Both reads are the "reading" phase (Cancel and a closed auction house stop
 -- either, and nothing changed). The second starts on the next frame, from row
 -- 0; the save begins only after its last row.
-local function readSlice()
+local function readWork(t0)
     local A = C_AuctionHouse
-    local t0 = debugprofilestop()
     local i, n, staging, second = S.i, S.n, S.staging, S.pass == 2
     while i < n do
         local stop = math.min(n, i + CHECK_ROWS)
@@ -340,13 +343,10 @@ local function readSlice()
         if debugprofilestop() - t0 >= BUDGET_MS then break end
     end
     S.i = i
-    timed(t0)
     if i < n then return refresh() end
-    -- Measured outside the timed slices.
     if not second then
         S.read1KB = memoryKB()
         S.pass, S.i, S.rankAt = 2, 0, GetTime()
-        for _ in pairs(S.supply) do S.items = S.items + 1 end
         return refresh()
     end
     -- Everything is live together here: the saved prices and stats, the
@@ -354,6 +354,14 @@ local function readSlice()
     S.rankSecs = GetTime() - S.rankAt
     S.peakKB = memoryKB()
     startSaving()
+end
+
+-- The whole frame is timed, the reads' ends included: the memory reading and
+-- the save's start count toward the longest frame (Codex on #23).
+local function readSlice()
+    local t0 = debugprofilestop()
+    readWork(t0)
+    timed(t0)
 end
 
 --------------------------------------------------------------------------------

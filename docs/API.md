@@ -57,15 +57,19 @@ end
 
 ### `GlassHouse.API.GetMarket(item)` → `marketCopper, quantity, auctions, seenAt`
 
-An item's market figures from the scan that set its lowest price. `item` is taken as in
-`GetPrice`. Always the item's own figures: a variant's link gives its item's.
+An item's market figures from the scan that set **the item's own** lowest price (`GetPrice` of its
+itemID). `item` is taken as in `GetPrice`. A variant's link gives its item's figures.
 - `marketCopper` is a price one cheap auction can't skew: the average unit price of the cheapest
   15 % of the quantity listed (at most 8 388 607), each auction counting at most 65 535.
   It's saved within ±0.25 % and returned in whole copper. It's `nil` when it is over ~163 times
   the lowest price, a figure the saved form can't hold; the other values still return then.
-- `quantity` is how many were listed (at most 8 388 607). `auctions` is in how many auctions (at
-  most 1 048 575).
-- `seenAt` is the same server time as `GetPrice`'s.
+- `quantity` is how many units were listed **with a buyout** (at most 8 388 607), and `auctions`
+  in how many such auctions (at most 1 048 575). An auction with a bid and no buyout counts in
+  neither, nor in the market value.
+- `seenAt` is when the item's own price was seen. For an itemID it's `GetPrice`'s `seenAt`. For a
+  variant's link it can differ: `GetPrice` then gives the variant's price, which a newer scan may
+  not have replaced (a gear auction can come without its link), while these figures are the item's,
+  from its newest scan.
 - `nil` when the item has no market figures: never seen, or saved before Glass House kept them.
   It never raises an error.
 

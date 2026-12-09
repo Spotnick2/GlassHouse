@@ -299,6 +299,7 @@ check(sq ~= nil, "a variant's link gives its item's figures")
 eq(GH.db.stats[P][Store.Key(SWORD, 12718)], nil, "  variants get no stats of their own")
 check(GH.db.scanReport.heapMax >= 1 and GH.db.scanReport.ranked >= GH.db.scanReport.heapMax,
     "the scan reports the ranked auctions held (at once and in one item)")
+eq(GH.db.scanReport.items, 4, "the scan counts its distinct items as it tallies them (candle, torch, flood, sword)")
 local report = GH.db.scanReport
 check(report.skipped ~= nil and report.noItem ~= nil, "the scan reports the rows it skipped and those without an item")
 check(report and report.rows == #WoW.ah.rows and report.peakKB >= 0 and report.maxMs >= 0,
@@ -361,5 +362,56 @@ newChat()
 SlashCmdList.GLASSHOUSE("price 999999")
 said = table.concat(newChat(), " | ")
 check(said:find("no price for 999999", 1, true), "  an itemID never seen: no price")
+
+-- Codex on #23: the longest frame includes the end of a read (a slow memory reading).
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = {}
+for i = 1, 10 do WoW.ah.rows[i] = { id = 80000 + i, count = 1, buyout = 5 } end
+local realUpdate = UpdateAddOnMemoryUsage
+UpdateAddOnMemoryUsage = function() WoW.profileMs = WoW.profileMs + 50 end
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+for _ = 1, 6 do WoW.tick() end
+UpdateAddOnMemoryUsage = realUpdate
+eq(Scan.Phase(), "idle", "a small scan saved")
+check(GH.db.scanReport.maxMs >= 50, "  the longest frame counts a read's end (50 ms memory reading)")
+WoW.fire("AUCTION_HOUSE_CLOSED")
+
+-- Codex on #23: a variant's price older than its item's figures. Scan 1 lists the
+-- sword's variant with its link; scan 2 lists it without one, so only the item's
+-- price and figures are new.
+local VARIANT = WoW.link(SWORD, { 12761 })
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = { { id = SWORD, count = 1, buyout = 7000, link = VARIANT } }
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+for _ = 1, 6 do WoW.tick() end
+WoW.fire("AUCTION_HOUSE_CLOSED")
+WoW.advance(3600)
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = { { id = SWORD, count = 1, buyout = 6000 } }
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+for _ = 1, 6 do WoW.tick() end
+WoW.fire("AUCTION_HOUSE_CLOSED")
+local vCopper, vSeen, vExact = API.GetPrice(VARIANT)
+local _, _, _, mSeen = API.GetMarket(VARIANT)
+check(vCopper == 7000 and vExact and mSeen > vSeen, "a variant's price can be older than its item's figures")
+newChat()
+SlashCmdList.GLASSHOUSE("price " .. VARIANT)
+local saidV = table.concat(newChat(), " | ")
+check(saidV:find("with a buyout in 1 auction (the item's, seen", 1, true),
+    "  /gh price then gives the figures' own age, and says they count buyouts")
+newChat()
+SlashCmdList.GLASSHOUSE("price " .. SWORD)
+saidV = table.concat(newChat(), " | ")
+check(saidV:find("with a buyout in 1 auction.", 1, true) and not saidV:find("the item's, seen", 1, true),
+    "  for the item itself, one age")
 
 done("test_scan")

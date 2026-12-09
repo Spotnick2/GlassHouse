@@ -79,10 +79,12 @@ local function price(arg)
     end
     say(string.format("%s: %s, seen %s%s (%s)", arg, GH.Money(copper), GH.Ago(seenAt),
         exact and "" or ", the cheapest variant", source))
-    local market, q, a = GH.API.GetMarket(item)
+    local market, q, a, marketAt = GH.API.GetMarket(item)
     if q then
-        say(string.format("  market value %s; %d available in %d auction%s.",
-            market and GH.Money(market) or "over 163x the lowest", q, a, a == 1 and "" or "s"))
+        -- A variant's price can be older than its item's figures (Codex on #23): their age then.
+        local when = marketAt ~= seenAt and string.format(" (the item's, seen %s)", GH.Ago(marketAt)) or ""
+        say(string.format("  market value %s; %d with a buyout in %d auction%s%s.",
+            market and GH.Money(market) or "over 163x the lowest", q, a, a == 1 and "" or "s", when))
     end
 end
 
