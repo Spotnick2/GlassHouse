@@ -124,7 +124,14 @@ end
 
 -- The example: the column's width, and down to the frame's bottom edge.
 local function drawPreview()
-    if not previewTip then return end
+    -- Made at the first draw, never with the tab at AUCTION_HOUSE_SHOW: a
+    -- GameTooltip made there (under the tab or UIParent alike) reports itself
+    -- shown and visible but isn't drawn until the auction house is reopened;
+    -- one made at the tab's first show is (measured, #28, GlassHouseProbe run #1058).
+    if not previewTip then
+        previewTip = CreateFrame("GameTooltip", "GlassHouseTabPreview", frame, "GameTooltipTemplate")
+        Tab.preview = previewTip
+    end
     local holder = Tab.previewHolder
     local top, bottom = holder:GetTop(), frame:GetBottom()
     GH.Tooltip.Preview(previewTip, frame, holder, false, holder:GetWidth(),
@@ -250,8 +257,6 @@ local function build()
     holder:SetPoint("RIGHT", frame, "RIGHT", -20, 0)
     holder:SetHeight(1)
     Tab.previewHolder = holder
-    previewTip = CreateFrame("GameTooltip", "GlassHouseTabPreview", frame, "GameTooltipTemplate")
-    Tab.preview = previewTip
 
     frame:SetScript("OnShow", function()
         local small = Scan.SmallControl()
@@ -263,7 +268,7 @@ local function build()
     frame:SetScript("OnHide", function()
         local small = Scan.SmallControl()
         if small then small:Show() end
-        previewTip:Hide()
+        if previewTip then previewTip:Hide() end   -- none before the first show
     end)
 end
 

@@ -274,7 +274,10 @@ same function as the real tooltip**, `Tooltip.Render(tooltip, values, lines, shi
 `Tooltip.Preview`, which scales the preview down to fit its column's width and height. It calls
 `SetOwner(owner, "ANCHOR_NONE")` before anchoring the preview: that call drops points set before
 it, and a preview anchored first never showed in game (WowTestKit #145; the repo's stub models
-it). The preview
+it). The tab makes its example tooltip at its first show, not with the tab at
+`AUCTION_HOUSE_SHOW`: a GameTooltip made during that first event (under the tab or `UIParent`
+alike) reports itself shown, visible and laid out but is not drawn until the auction house is
+reopened, while one made at the tab's first show is (GlassHouseProbe `preview`, run #1058). The preview
 passes fixed example values (`Tooltip.Example`, consistent: the stack is 20 x the lowest, the
 profit the lowest after the 5 % cut minus the craft cost, the vendor price beats the lowest after
 the cut), so every line shows even with no prices saved. Two radio buttons, Normal and Shift

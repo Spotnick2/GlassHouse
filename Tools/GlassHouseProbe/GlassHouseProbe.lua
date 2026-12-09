@@ -486,9 +486,35 @@ local function buildPacked()
     return n, over, withStaging.kb, alone.kb
 end
 
+local testTips = {}   -- #28 round 4 (Codex): two candidate fixes, built at their own times
+local function lazyTipHook()
+    local tab = global("GlassHouseTabFrame")
+    if not tab or testTips.hooked then return end
+    testTips.hooked = true
+    tab:HookScript("OnHide", function()
+        if testTips.root then testTips.root:Hide() end
+        if testTips.lazy then testTips.lazy:Hide() end
+    end)
+    tab:HookScript("OnShow", function(self)
+        if testTips.lazy then return end
+        testTips.lazy = CreateFrame("GameTooltip", "GHProbeTipLazy", self, "GameTooltipTemplate")
+        if DB then DB.previewBuild = DB.previewBuild or {}; DB.previewBuild.lazyAt = GetTime() end
+    end)
+end
+
 events:SetScript("OnEvent", function(_, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
         ah.open = true
+        if not testTips.root then
+            local frame = global("AuctionHouseFrame")
+            testTips.root = CreateFrame("GameTooltip", "GHProbeTipRoot", UIParent, "GameTooltipTemplate")
+            if DB then
+                DB.previewBuild = { rootAt = GetTime(), ahExists = frame and true or false,
+                    ahShown = frame and frame:IsShown() or false, tabExists = global("GlassHouseTabFrame") and true or false }
+            end
+            lazyTipHook()
+            C_Timer.After(0, lazyTipHook)   -- if this handler ran before Glass House's
+        end
     elseif event == "AUCTION_HOUSE_CLOSED" then
         ah.open = false
         S.stale = true   -- the rows are gone: only a new Scan brings them back (Codex on #11)
@@ -858,6 +884,25 @@ local function tipState(tip)
             w = num(tip:GetWidth()), h = num(tip:GetHeight()), points = num(tip:GetNumPoints()),
             alpha = num(tip:GetEffectiveAlpha()), left = num(tip:GetLeft()), top = num(tip:GetTop()),
             lines = num(tip:NumLines()), strata = plain(tip:GetFrameStrata()), level = num(tip:GetFrameLevel()),
+            escale = num(tip:GetEffectiveScale()),
+            -- Each part on its own pcall: a FontString has no GetEffectiveAlpha (run #1055).
+            text1 = (function()
+                local fs = global((tip:GetName() or "") .. "TextLeft1")
+                if not fs then return "none" end
+                local function try(f) local ok, v = pcall(f); return ok and tostring(plain(v)) or "?" end
+                return string.format("%s visible=%s alpha=%s w=%s", try(function() return fs:GetText() end),
+                    try(function() return fs:IsVisible() end), try(function() return fs:GetAlpha() end),
+                    try(function() return fs:GetStringWidth() end))
+            end)(),
+            nine = (function()
+                local n = tip.NineSlice
+                if not n then return "none" end
+                local function try(f) local ok, v = pcall(f); return ok and tostring(plain(v)) or "?" end
+                return string.format("shown=%s visible=%s alpha=%s level=%s", try(function() return n:IsShown() end),
+                    try(function() return n:IsVisible() end), try(function() return n:GetEffectiveAlpha() end),
+                    try(function() return n:GetFrameLevel() end))
+            end)(),
+            parent = (function() local p = tip:GetParent(); return p and (p:GetName() or "unnamed") or "nil" end)(),
         }
     end)
     return ok and s or { err = tostring(s) }
@@ -896,6 +941,41 @@ local function hookPreview()
             rec.nextFrame = tipState(tip)
             say("PREVIEW " .. tostring(rec.name) .. " | a frame later: " .. stateLine(rec.nextFrame))
         end)
+        -- Round 2: the first draw was shown and visible a frame later, yet unseen.
+        -- Sample it for 3 s, note the frames around it, and catch whoever hides it.
+        local function lvl(f)
+            if not f then return "nil" end
+            local ok, s = pcall(function()
+                return string.format("%s/%s shown=%s", plain(f:GetFrameStrata()), tostring(f:GetFrameLevel()),
+                    tostring(f:IsShown()))
+            end)
+            return ok and s or "?"
+        end
+        rec.frames = { owner = lvl(owner), parent = lvl(tip:GetParent()), ah = lvl(global("AuctionHouseFrame")),
+            tipOwner = (pcall(tip.GetOwner, tip) and tip:GetOwner() == owner) and "owner" or "other" }
+        rec.later = {}
+        for _, d in ipairs({ 0.1, 0.5, 1, 2, 3 }) do
+            C_Timer.After(d, function()
+                local s = tipState(tip)
+                s.at = d
+                table.insert(rec.later, s)
+            end)
+        end
+        if not tip.ghProbeHooked then
+            tip.ghProbeHooked = true
+            hooksecurefunc(tip, "Hide", function(self)
+                DB.previewHides = DB.previewHides or {}
+                table.insert(DB.previewHides, { name = self:GetName(), t = GetTime(), how = "Hide()",
+                    stack = debugstack(2, 12, 0) })
+                while #DB.previewHides > 40 do table.remove(DB.previewHides, 1) end
+            end)
+            tip:HookScript("OnHide", function(self)
+                DB.previewHides = DB.previewHides or {}
+                table.insert(DB.previewHides, { name = self:GetName(), t = GetTime(), how = "OnHide",
+                    ownerShown = owner and owner:IsShown() or false, stack = debugstack(2, 12, 0) })
+                while #DB.previewHides > 40 do table.remove(DB.previewHides, 1) end
+            end)
+        end
     end)
     previewHooked = true
     return true
@@ -909,11 +989,31 @@ local function tabRecords()
     return n
 end
 
+-- Shows one test tooltip (or the tab's own, with nil) where the tab's example
+-- goes, with the same Preview arguments as Tab.lua's drawPreview.
+local function showTest(which)
+    local GH, tab, orig = global("GlassHouse"), global("GlassHouseTabFrame"), global("GlassHouseTabPreview")
+    if not (GH and GH.Tab and GH.Tab.previewHolder and tab and orig) then return "no Glass House tab" end
+    if not tab:IsVisible() then return "the tab isn't open" end
+    orig:Hide()
+    for _, t in pairs({ testTips.root, testTips.lazy }) do t:Hide() end
+    if not which then GH.Tab.Refresh(); return "the tab's own example" end
+    local tip = testTips[which]
+    if not tip then return "no " .. which .. " tooltip was made" end
+    local holder = GH.Tab.previewHolder
+    local top, bottom = holder:GetTop(), tab:GetBottom()
+    GH.Tooltip.Preview(tip, tab, holder, false, holder:GetWidth(), top and bottom and (top - bottom - 16) or nil)
+    DB.previewTests = DB.previewTests or {}
+    DB.previewTests[which] = tipState(tip)
+    return which .. ": " .. stateLine(DB.previewTests[which])
+end
+
 Probe:Steps("preview", {
     title = "#28: why the tab's example tooltip doesn't show at first",
     { text = "Type /reload, so the auction house tab is built fresh.", reload = true },
     { text = "Watching Glass House's previews.", auto = true, run = function()
             DB.preview = {}
+            DB.previewHides = {}
             return hookPreview() and "watching" or "Glass House isn't loaded"
         end },
     { text = "Open the auction house and click the Glass House tab. Don't open the options yet.",
@@ -922,13 +1022,52 @@ Probe:Steps("preview", {
             return false, "waiting for the tab"
         end },
     { text = "Does the example tooltip show on the tab?", ask = true },
-    { text = "Click Configure tooltips, close the options with Escape, then press Done here.",
-        screenshot = "tab-after-options", wait = function()
-            local settings = global("SettingsPanel")
-            if tabRecords() >= 2 and not (settings and settings:IsShown()) then return true end
-            return false, "waiting for the options to close"
+    -- Round 4 (Codex): the two candidate fixes, one at a time, at the same spot.
+    { text = "Showing a test example made under the whole screen (UIParent) when the auction house opened.",
+        auto = true, screenshot = "root-tip", run = function() return showTest("root") end },
+    { text = "Is an example tooltip visible on the tab now?", ask = true },
+    { text = "Showing a test example made when the tab was first shown.",
+        auto = true, screenshot = "lazy-tip", run = function() return showTest("lazy") end },
+    { text = "Is an example tooltip visible on the tab now?", ask = true },
+    { text = "Putting the tab's own example back.", auto = true, run = function() return showTest(nil) end },
+})
+
+Probe:Steps("preview3", {
+    title = "#28 round 3: redraws in the first session (answered: none helps)",
+    { text = "Type /reload, so the auction house tab is built fresh.", reload = true },
+    { text = "Watching Glass House's previews.", auto = true, run = function()
+            DB.preview = {}
+            DB.previewHides = {}
+            return hookPreview() and "watching" or "Glass House isn't loaded"
         end },
-    { text = "Does the example tooltip show on the tab now?", ask = true },
+    { text = "Open the auction house and click the Glass House tab. Don't open the options yet.",
+        wait = function()
+            if tabRecords() >= 1 then return true end
+            return false, "waiting for the tab"
+        end },
+    { text = "Does the example tooltip show on the tab?", ask = true },
+    -- Round 3 (the owner: reopening the auction house brings it back). Tests in
+    -- the first session, each one only if the previous didn't bring it back.
+    { text = "Redrawing the example in place.", auto = true, screenshot = "redraw", run = function()
+            local GH = global("GlassHouse")
+            if not (GH and GH.Tab and GH.Tab.Refresh) then return "no GlassHouse.Tab" end
+            GH.Tab.Refresh()
+            return "redrawn"
+        end },
+    { text = "Does the example tooltip show now (redrawn in place)?", ask = true },
+    { text = "Hiding the example, then drawing it again a frame later.", auto = true, run = function()
+            local GH, tip = global("GlassHouse"), global("GlassHouseTabPreview")
+            if not (GH and GH.Tab and tip) then return "no tab" end
+            tip:Hide()
+            C_Timer.After(0, GH.Tab.Refresh)
+            return "hidden, redraw next frame"
+        end },
+    { text = "Does the example tooltip show now (hidden and redrawn)?", ask = true },
+    { text = "Click the Buy tab, then the Glass House tab again.", screenshot = "tab-again", wait = function()
+            if tabRecords() >= 4 then return true end
+            return false, "waiting for the Glass House tab"
+        end },
+    { text = "Does the example tooltip show now (after another tab)?", ask = true },
 })
 
 --------------------------------------------------------------------------------

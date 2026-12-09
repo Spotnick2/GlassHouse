@@ -30,6 +30,9 @@ check(small and small:IsShown(), "the small button by the gold stays")
 WoW.fire("AUCTION_HOUSE_CLOSED")
 WoW.fire("AUCTION_HOUSE_SHOW")
 check(LibAHTab:DoesIDExist("GlassHouse") and Tab.frame, "opening it again keeps the one tab (no error)")
+-- A GameTooltip made during the first AUCTION_HOUSE_SHOW isn't drawn in that
+-- session (measured, #28): the example is made at the tab's first show.
+check(Tab.preview == nil and rawget(_G, "GlassHouseTabPreview") == nil, "no example tooltip before the tab is first shown")
 
 -- Clicking the tab: LibAHTab clears Blizzard's display mode and shows our frame.
 tabButton._scripts.OnClick(tabButton)
