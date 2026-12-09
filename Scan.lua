@@ -294,7 +294,7 @@ local function onSaved()
             peakKB = math.floor(S.peakKB + 0.5), maxMs = math.floor(S.maxMs * 10 + 0.5) / 10,
             secs = math.floor(secs + 0.5), rankSecs = math.floor(S.rankSecs + 0.5),
             ranked = S.livePeak, heapMax = S.heapMax, items = S.items, skipped = S.skipped,
-            noItem = S.noItem, p = S.p, set = c.set, added = c.added, noLink = S.noLink }
+            noItem = S.noItem, p = S.p, batchT = S.batchT, set = c.set, added = c.added, noLink = S.noLink }
     end
     finish(string.format("Saved %d prices", c.set))
     say(msg)
@@ -303,8 +303,9 @@ end
 local function startSaving()
     stopWorker()
     S.phase = "saving"
-    local c, why = Store.Begin(S.p, S.staging, { t = GetServerTime(), by = UnitName("player") or "?", src = "me" },
-        statsFor)
+    local batch = { t = GetServerTime(), by = UnitName("player") or "?", src = "me" }
+    S.batchT = batch.t
+    local c, why = Store.Begin(S.p, S.staging, batch, statsFor)
     if not c then return abort("The scan couldn't be saved (" .. tostring(why) .. "). Nothing changed.", "Not saved") end
     S.commit = c
     worker:SetScript("OnUpdate", function()

@@ -89,10 +89,18 @@ end
 eq(shown("auctions"), "4", "the tab shows the auctions read after the scan")
 eq(shown("noLink"), s.noLink, "  and the gear row, since some came without a link")
 
+-- The age moves while the tab stays open (Codex on #27).
+WoW.epoch = WoW.epoch + 15 * 60
+Scan.UpdateUI()
+check(Tab.rows.when.value:GetText():find("^15 min ago"), "the last scan's age moves while the tab stays open: "
+    .. Tab.rows.when.value:GetText())
+eq(shown("auctions"), "4", "  its figures stay")
+
 -- Another market's report isn't shown as this one's.
 GH.db.scanReport.p = "PvE:Alliance"
 s = Tab.Summary()
 eq(s.auctions, nil, "a report from the other faction's market isn't shown here")
+GH.db.scanReport.p = "PvE:Horde"
 
 -- The options button opens the options page, which leaves the auction house open.
 Tab.optionsButton._scripts.OnClick(Tab.optionsButton)
@@ -104,6 +112,32 @@ ah:SetDisplayMode({ "BrowseResultsFrame" })
 check(not Tab.frame:IsShown(), "Blizzard's own tab hides ours")
 check(small:IsShown(), "  and the small button shows again")
 check(not tabButton._selected, "  our tab is deselected")
+
+-- A reload during the next scan's save (Codex on #27): the logout finishes
+-- its prices but writes no report, so the last report is the older scan's.
+-- The new batch is the last full scan; the older scan's figures don't show.
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+local before = GH.db.scanReport
+WoW.ah.rows = {}
+for i = 1, 3000 do WoW.ah.rows[i] = { id = 70000 + i, count = 4, buyout = 8 } end
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+guard = 0
+while Scan.Phase() == "reading" and guard < 200 do WoW.tick(); guard = guard + 1 end
+WoW.profileStep = 1
+WoW.tick()
+eq(Scan.Phase(), "saving", "a big save under way")
+WoW.fire("PLAYER_LOGOUT")
+WoW.profileStep = 0.01
+GH._test.resetScan()                  -- the reload: a fresh scan state, the saved data kept
+eq(GH.db.scanReport, before, "  the logout wrote no new report")
+s = Tab.Summary()
+eq(s.when, "just now (" .. date("%H:%M", GetServerTime()) .. ")", "  the last full scan is the new batch")
+check(s.prices:find("from 2 scans", 1, true), "  both scans' prices count: " .. s.prices)
+eq(s.auctions, nil, "  the older scan's figures aren't shown as the new one's")
+eq(s.updated, nil, "  nor its prices updated")
 
 -- Every widget method the tab and LibAHTab called exists on Forever's build (dump 71309).
 local recorded = Kit.checkMethods({ allow = {} })

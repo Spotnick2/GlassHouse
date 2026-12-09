@@ -41,29 +41,33 @@ local function partitionName(p)
     return ruleset and (faction .. ", " .. ruleset) or p
 end
 
+-- When the newest scan of this market was, as the summary's first row says it.
+local function whenText(p, newest)
+    if not p then return "this character's ruleset isn't known yet" end
+    -- The batch is written before its prices: its time isn't a finished scan yet.
+    if Scan.Phase() == "saving" then return "saving now" end
+    if not newest then return "never" end
+    local when = GH.Ago(newest.t)
+    if GetServerTime() - newest.t < 86400 then when = when .. date(" (%H:%M)", newest.t) end
+    return when
+end
+
 -- The last scan's figures: the saved prices and the newest batch for this
--- character's market; the counts of this account's own last scan when it was
--- in that market (GlassHouseDB.scanReport).
+-- character's market; the counts of this account's own last scan when that
+-- scan is the newest batch (GlassHouseDB.scanReport carries its batch's time).
+-- A scan finished by a reload during its save writes no report, and a newer
+-- batch may come from elsewhere: the report then describes an older scan, and
+-- its rows stay hidden (Codex on #27).
 function Tab.Summary()
     local out = {}
     local p = Store.Partition()
-    if not p then
-        out.when = "this character's ruleset isn't known yet"
-        return out
-    end
+    local newest = p and Store.Newest(p)
+    out.when = whenText(p, newest)
+    if not p then return out end
     local n, scans = Store.Count(p)
-    local newest = Store.Newest(p)
-    out.when = "never"
-    if Scan.Phase() == "saving" then
-        -- The batch is written before its prices: its time isn't a finished scan yet.
-        out.when = "saving now"
-    elseif newest then
-        out.when = GH.Ago(newest.t)
-        if GetServerTime() - newest.t < 86400 then out.when = out.when .. date(" (%H:%M)", newest.t) end
-    end
     out.prices = string.format("%d, from %d scan%s (%s)", n, scans, scans == 1 and "" or "s", partitionName(p))
     local r = GH.db and GH.db.scanReport
-    if r and r.p == p and r.set then
+    if r and r.p == p and r.set and newest and r.batchT == newest.t then
         out.auctions = tostring(r.rows)
         out.items = tostring(r.items)
         out.updated = string.format("%d (%d new)", r.set, r.added or 0)
@@ -96,11 +100,14 @@ local function drawSummary()
 end
 
 -- From Scan.UpdateUI, four times a second while the auction house is open:
--- the summary is redrawn when a scan starts saving and once it's saved.
+-- the summary is redrawn when a scan starts saving and once it's saved; in
+-- between, only its age moves ("just now", then "15 min ago"; Codex on #27).
 function Tab.Update()
     if not (frame and frame:IsVisible()) then return end
     local t, report, phase = source()
-    if t ~= shown.t or report ~= shown.report or phase ~= shown.phase then drawSummary() end
+    if t ~= shown.t or report ~= shown.report or phase ~= shown.phase then return drawSummary() end
+    local p = Store.Partition()
+    rows.when.value:SetText(whenText(p, p and Store.Newest(p)))
 end
 
 local function text(parent, font, x, y, width)
