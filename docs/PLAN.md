@@ -462,6 +462,113 @@ content frame is parented to the AH frame. The small button by the gold stays ou
   - the preview and the real tooltip drawing identical lines from the same values;
   - each line's switch.
 
+### Guards: no posting under the vendor price, no overpaying (#15, owner 2026-12-07)
+
+Two settings, **on by default**. The owner asked for "blocked (or asked to confirm)". Glass House
+can't stop Blizzard's own frames without tainting them (below), so posting gets a confirmation of
+ours, and buying, which Blizzard already confirms, gets a warning on that confirmation. Read from
+`wow-ui-source` (branch `forever`, `Blizzard_AuctionHouseUI/Shared`, build 71346) unless marked
+measured. Codex consult (gpt-6.2-astra, high): the trail is at the end of this section.
+
+**How Blizzard's frames post and buy:**
+- **Posting:** the sell frames' `PostButton` (`Blizzard_AuctionHouseSellFrame.xml:259`) calls
+  `PostItem()` → `StartPost(GetPostDetails())` → `C_AuctionHouse.PostCommodity` / `PostItem`
+  (`CommoditiesSellFrame.lua:117-127`, `ItemSellFrame.lua:489-499`). No confirmation unless the
+  server sends `AUCTION_HOUSE_POST_WARNING` (unmeasured on Forever: AltStable #505). Enter in the
+  quantity box clears focus (`SharedTemplates.xml:93`) and in the money boxes moves focus
+  (`Blizzard_MoneyFrame/Mainline/MoneyInputFrame.lua:287-330`): **the button is the only way to
+  post**. Multisell starts from the same button.
+- **The post values** come from read-only getters: `GetUnitPrice()` (commodities); `GetPrice()` →
+  bid, buyout **per item** (items: the frame's total is `quantity * (buyout or bid)`,
+  `ItemSellFrame.lua:438`); `GetQuantity()`; `GetItem()` → an `ItemLocation` (`C_Item.GetItemID`
+  / `GetItemLink`). None writes (`CommoditiesSellFrame.lua:73`, `ItemSellFrame.lua:443`,
+  `SellFrame.lua:411, 439`).
+- **Buying a commodity:** Buy → `AuctionHouseFrame:StartCommoditiesPurchase(itemID, quantity,
+  unitPrice, totalPrice)` → `BuyDialog:SetItemID(...)`, `Show()` and the server's quote.
+  `COMMODITY_PRICE_UPDATED(unitPrice, totalPrice)` gives the quote; Blizzard copies it into the
+  dialog only when the price rose (`BuyDialog.lua:139-165`). **Buy Now** confirms (`:265`).
+- **Buying an item:** Buyout → `AuctionHouseFrame:StartItemBuyout(auctionID, buyout)` → the
+  `BUYOUT_AUCTION` popup (possibly after a uniqueness popup: `Frame.lua:859-875`), whose Accept
+  calls `PlaceBid`. A bid at or above the buyout takes the same path (`Util.lua:121-123`); a lower
+  bid goes to `BID_AUCTION` and isn't covered. The Bids tab reaches `StartItemBuyout` too.
+- **Gamepad:** a popup's face button calls `GetButton1():Click()` directly
+  (`Blizzard_StaticPopup/StaticPopupGamepad.lua:125`), past anything drawn over the button.
+
+**Taint: never replace or call into Blizzard's flow.** A pre-hook (replacing `PostItem` or a
+button's `OnClick`) runs Blizzard's code insecure, and its writes then taint the frames (LibAHTab's
+README: the bags, even in combat later). `Click()` or `ConfirmPost()` from our code does the same.
+Registering a callback in Blizzard's `PopupEventManager` writes into its registry, so it's avoided
+too. So:
+- **Detection:** post-hooks (`hooksecurefunc`) on `AuctionHouseFrame`'s `StartItemBuyout` and
+  `BuyDialog`'s `SetItemID`, our own event frame for `COMMODITY_PRICE_UPDATED`, and a poll of our
+  own (10 times a second, only while a sell frame, the BuyDialog or a pending buyout is shown) that
+  calls the read-only getters, `StaticPopup_FindVisible` and `C_` functions. Codex found no
+  taint-producing write in these.
+- **Our frames are ours:** parented to UIParent, never to a Blizzard frame, writing no field of
+  one.
+
+**The posting guard (below vendor) is a confirmation:**
+- For the item posted, `vendor = sellPrice` (11th return of `C_Item.GetItemInfo`); skipped when 0.
+- The lowest the auction can sell for, per item: commodities `GetUnitPrice()`; items **the bid if
+  there is one, else the buyout** (`GetPrice()`, already per item; a 5s bid under a 1g buyout can
+  sell for 5s).
+- **Warn when `vendor > floor(unit * (1 - cut))`**, the tooltip's vendor rule (#25). The cut is
+  **5 % at a faction house** (`Scan.AtFactionHouse()`), **15 % elsewhere** (Blackwater: a guide's
+  figure from the client's tables, to confirm with one posting at Booty Bay). An unknown auctioneer
+  counts as elsewhere: the higher cut warns more. The deposit isn't counted.
+- **The cover:** a Glass House button over the Post button, with the Post button's strata and its
+  level + 1, so it stays under Blizzard's own covers (the AH `DialogOverlay` at level 1000,
+  multisell's `DisabledOverlay` at 1500). It reads "Below vendor" in red, and a line under it gives
+  the figures without hovering ("A vendor pays 1g 20s; this sells for 95s after the cut"). A click
+  hides it: **acknowledged** for these values (item, quantity, unit). The player then clicks Post,
+  on Blizzard's own secure path. The poll re-checks while acknowledged: any change of item,
+  quantity or price shows it again (the commodity frame sets the stack count after its Post state
+  updates, `CommoditiesSellFrame.lua:153`: the poll reads the final values). Hiding the sell frame
+  or posting clears the acknowledgement.
+- Pointer only: the sell frames have no gamepad shortcut to Post. The gamepad cursor is a pointer,
+  and the cover catches it.
+
+**The buying guard (over the market value) is a warning on Blizzard's confirmation:** a
+mouse-transparent Glass House frame beside Blizzard's Buy Now (the BuyDialog) or Accept (the
+`BUYOUT_AUCTION` popup), with the target's strata and a level above it, in red: "Over 2x the
+market: 3g 10s each, market 1g 20s (3 h ago)". Blizzard's own click confirms, mouse or gamepad.
+There's no acknowledgement state.
+- `market = GetMarket(base key)`; **warn when the unit price paid is over `ratio * market`**
+  (`ratio` a setting, default 2).
+- Commodities: the quote's average, `totalPrice / quantity`: the dialog's preview from the
+  `SetItemID` hook, then each `COMMODITY_PRICE_UPDATED` while the dialog shows, falling as well as
+  rising. Cleared when the dialog hides.
+- Items: the hook keeps `(auctionID, buyout)`; the poll finds the visible `BUYOUT_AUCTION` popup
+  whose `data.auctionID` matches. `C_AuctionHouse.GetAuctionInfoByID(auctionID)` gives the
+  `itemKey` (`itemSuffix` tells a variant). The quantity comes from the item buy frame's selected
+  row when its auction ID matches; otherwise there is no warning (the Bids tab, a stackable
+  non-commodity without its row).
+- **No warning when:** no market value (no stats, or saturated over ~163x the lowest); the item is
+  a suffix variant (the base market mixes them); the auction is unknown to
+  `GetAuctionInfoByID`; the player stands at a house that isn't a faction one (another market).
+- Bids under the buyout aren't covered. The setting says so: "Warn on expensive buyouts and
+  commodity purchases".
+
+**Settings** (`GH.db.settings.guards`, only changes saved, as the tooltip lines): `vendor = true`,
+`overpay = true`, `overpayRatio = 2` (1.5, 2, 3 or 5). The options page gets a "Guards" section in
+its scroll column; `/gh guard vendor|overpay on/off`.
+
+**Verification:**
+- Unit tests on stubs of the sell frames, the BuyDialog and the popup: each rule's thresholds
+  (the item bid, the cut by house, the ratio, every no-warning case); the cover's placement and
+  strata, its acknowledgement and re-arming by the poll; the warnings following a falling quote
+  and the matching auction; no Blizzard method called but the getters (`Kit.checkMethods`).
+- In game: post below vendor and above it with the guard on and off; a commodity and an item
+  bought over the ratio; then the taint check (buy, close the auction house, use a bag item in
+  combat, Bugsy clean).
+
+**Codex consult** (gpt-6.2-astra, high):
+- Round 1: F1 (BLOCKER) the item price is per item, and the bid is the lowest sale; F2 (BLOCKER) a
+  gamepad clicks a popup's button directly, so the buy covers became warnings (Codex's
+  simplification); F3 the commodity quote from the event, falling too; F4 acknowledgements scoped
+  to one attempt and re-checked by the poll; F5 the target's strata; F6 the auction identified
+  before a warning, and bids stated as not covered.
+
 ### Repo skeleton (from GuildSpy)
 TOC `## Interface: 16001`, `X-Curse-Project-ID: 1857732`; `.pkgmeta` externals pinned (LibGlass
 r13, LibAccountSync r8); `Tools\deploy.ps1` via `Use-LibAt.ps1`; `tests\kit.pin` on WowTestKit;
