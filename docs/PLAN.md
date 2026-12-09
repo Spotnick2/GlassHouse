@@ -249,13 +249,16 @@ holds:
   (`FormatLargeNumber`): the prices saved for this market (items and variants, contributing
   scans, each explained on hover), then this account's own last scan in that market (auctions read, items, prices
   updated, duration, gear rows without a link), shown only when that scan is the newest batch;
-- on the right, "Item tooltip" with "Configure tooltips" on its row, which opens the options
-  page, then an example item tooltip drawn by `Tooltip.Preview` with the saved settings (without
-  Shift), fitted to the column's width and the space down to the bottom edge. The button has its
-  own anchor: the first build chained it under the example, and when the example didn't show in
-  game the button went with it (#28). Settings has
-  no panel area, so it opens over the auction house without closing it, and a scan keeps running
-  (UIParentPanelManager.lua:890). A change there redraws the tab's example;
+- on the right, "Item tooltip", then an example item tooltip drawn by `Tooltip.Preview` with the
+  saved settings (without Shift), fitted to the column's width and the space down to the bottom
+  edge less the button, then "Configure tooltips" just under it at its left edge, which opens the
+  options page. The button is anchored to the tab at an offset from the example's drawn height,
+  never to the example itself: the first build chained it to the example, and when the example
+  didn't show in game the button went with it (#28). The column rule ends at the lower of the two
+  columns' content, not at the bottom edge (the UX re-review). Opening Settings closes the
+  auction house through the UI panel manager (seen in game, GlassHouseProbe `preview` run #1052:
+  the tab hidden by `HideUIPanel` when Settings opened), as it closes any open window: expected
+  (owner, 2026-12-09). A change there redraws the tab's example;
 - later, sync and guild status (M3, M5).
 
 The small button by the gold stays, hidden while the tab shows (the same control twice on one
@@ -296,12 +299,12 @@ The settings are `GH.db.settings.lines`:
 | Lowest buyout | on | `Lowest buyout · each      12g 34s` |
 | Stack price | with Shift (off / Shift / always) | `Stack of 20      246g 80s` |
 | Market value | off | `Market value      13g 10s` |
-| Available quantity | off | `Available      212 in 14 auctions` |
+| Available quantity | off | `Available      212 items · 14 auctions` |
 | Crafting cost and profit | off | `Craft cost · each      8g 2s`, then `Profit after AH cut      3g 70s 30c` (green; a loss in red) |
 | Vendoring pays more | off | `Vendor price      12g 50s`, `Vendoring pays more`, then `AH after cut      11g 72s 30c` |
 
 Labels left, values right-aligned, no width cap and no wrapped sentence. The three groups
-(prices and availability, crafting, vendor) are kept apart by Blizzard's blank line, and the
+(prices and availability, crafting, vendor) are kept apart by half a blank line (Blizzard's, in a font half the size), and the
 footer too once two groups show, so one price and its age stay two lines. A variant's link without
 its own price says "· any variant" on its price, and the market rows always do for a variant's
 link (they are the item's). The figures' age is a muted footer: "Seen 3 h ago", or "Seen just

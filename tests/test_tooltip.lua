@@ -77,7 +77,7 @@ eq(tipR:NumLines(), 0, "  shift without Shift: none")
 lines.market, lines.quantity = true, true
 l = tooltipFor(CLOTH, CLOTH)
 check(has(l, "Market value = " .. M(math.floor(20 * 1.005 ^ 60 + 0.5))), "market value line (27c saved as ratio 60)")
-check(has(l, "Available = 10,884 in 436 auctions"), "quantity line, with the thousands separator")
+check(has(l, "Available = 10,884 items · 436 auctions"), "quantity line, with the thousands separator")
 lines.lowest = false
 l = tooltipFor(CLOTH, CLOTH)
 check(not has(l, "Lowest buyout") and has(l, "Market value") and has(l, "Seen just now"),
@@ -91,7 +91,7 @@ local SAT = 4306
 WoW.items[SAT] = { class = 7, stack = 20 }
 prices({ [SAT] = 10 }, { [SAT] = Store.PackStats(10 * 500, 10, 1, 1) })
 check(has(tooltipFor(SAT, SAT), "Market value = over 163x the lowest"), "saturated: over 163x the lowest")
-check(has(tooltipFor(SAT, SAT), "Available = 1 in 1 auction"), "  one auction, singular")
+check(has(tooltipFor(SAT, SAT), "Available = 1 item · 1 auction"), "  one auction, singular")
 -- A variant's link without its own price: the item's, any variant.
 local SWORD = 15211
 WoW.items[SWORD] = { class = 2, stack = 1 }
@@ -106,9 +106,9 @@ prices({ [SWORD] = 4000, [BEAR] = 5500 }, { [SWORD] = Store.PackStats(4000 * 500
 l = tooltipFor(WoW.link(SWORD, { 12718 }), SWORD)
 check(has(l, "Lowest buyout · each") and not has(l, "Lowest buyout · any variant"), "an exact variant: its own price, each")
 check(has(l, "Market value · any variant = over 163x the item's lowest"), "  the market line says any variant and the item's lowest")
-check(has(l, "Available · any variant = 7 in 7 auctions"), "  the quantity line says any variant")
+check(has(l, "Available · any variant = 7 items · 7 auctions"), "  the quantity line says any variant")
 l = tooltipFor(SWORD, SWORD)
-check(has(l, "Market value = over 163x the lowest") and has(l, "Available = 7 in 7 auctions")
+check(has(l, "Market value = over 163x the lowest") and has(l, "Available = 7 items · 7 auctions")
     and not has(l, "any variant"), "  the item itself: no variant labels")
 -- Two hours on, a scan prices the variant alone: its price is new, the
 -- market figures still the item's older ones, and the footer keeps both ages.
@@ -143,6 +143,27 @@ check(gl[2] == " " and gl[1]:find("^Lowest buyout") and gl[3]:find("^Craft cost"
 eq((blanks({ lowest = true })), 0, "a lone price and its footer: no blank line")
 eq((blanks({ craft = true })), 0, "  nor a lone group of another kind")
 eq((blanks({ lowest = true, vendor = true })), 2, "two groups: one between them, one before the footer")
+-- Half a blank line (the UX re-review): the blank line's font string in a font
+-- half GameTooltipText's size, given back when the tooltip is cleared or hidden,
+-- so the next item's line there isn't small (WowTestKit #146 models the lines).
+local named = CreateFrame("GameTooltip", "GHTestTip", UIParent)
+Tooltip.Render(named, gv, { lowest = true, craft = true }, false)
+local gapLine, footGap = rawget(_G, "GHTestTipTextLeft2"), rawget(_G, "GHTestTipTextLeft5")
+eq(linesOf(named)[2], " ", "a gap is still a blank line")
+check(gapLine and gapLine:GetFontObject() == Tooltip.GapFont(), "  in the gap font")
+check(footGap and footGap:GetFontObject() == Tooltip.GapFont(), "  the one before the footer too")
+eq(select(2, Tooltip.GapFont():GetFont()), 6, "  half GameTooltipText's 12")
+eq(rawget(_G, "GHTestTipTextLeft3"):GetFontObject(), GameTooltipText, "  the next row keeps the tooltip's font")
+named:ClearLines()
+eq(gapLine:GetFontObject(), GameTooltipText, "cleared: the line has its own font back for the next content")
+eq(footGap:GetFontObject(), GameTooltipText, "  every gap line")
+Tooltip.Render(named, gv, { lowest = true, craft = true }, false)
+named:Show()
+named:Hide()
+eq(gapLine:GetFontObject(), GameTooltipText, "  and when the tooltip is hidden")
+local unnamed = CreateFrame("GameTooltip", nil, UIParent)
+Tooltip.Render(unnamed, gv, { lowest = true, craft = true }, false)
+eq(linesOf(unnamed)[2], " ", "a tooltip without a name: the full blank line")
 
 local fv = { copper = 20, seenAt = now, exact = true, market = 27, q = 1, a = 1, marketAt = now - 7200 }
 eq(footerOf(fv, { lowest = true, market = true }), "Seen just now, market 2 h ago", "the footer: both ages when they differ")

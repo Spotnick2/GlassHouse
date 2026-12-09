@@ -122,7 +122,32 @@ local function source()
     return newest and newest.t or false, GH.db and GH.db.scanReport or false, Scan.Phase()
 end
 
--- The example: the column's width, and down to the frame's bottom edge.
+-- Under the example, aligned with it: the way to the settings (the UX
+-- re-review: the button belongs to the content it controls). The column rule
+-- ends at the lower of the two columns' content, not at the frame's bottom.
+-- Offsets from the frame's top; the example's height is in its own scale.
+local PREVIEW_Y, BUTTON_GAP, BUTTON_H, ROW_H = -184, 10, 24, 14
+local sep
+local function layout()
+    local depth = -PREVIEW_Y
+    if previewTip and previewTip:IsShown() then
+        depth = depth + previewTip:GetHeight() * previewTip:GetScale()
+    end
+    local button = Tab.optionsButton
+    button:ClearAllPoints()
+    button:SetPoint("TOPLEFT", frame, "TOPLEFT", RIGHT_X, -(depth + BUTTON_GAP))
+    depth = depth + BUTTON_GAP + BUTTON_H
+    for _, r in pairs(rows) do
+        if r.label:IsShown() then depth = math.max(depth, -r.y + ROW_H) end
+    end
+    sep:ClearAllPoints()
+    sep:SetPoint("TOPLEFT", frame, "TOPLEFT", RIGHT_X - 20, -134)
+    sep:SetPoint("BOTTOMRIGHT", frame, "TOPLEFT", RIGHT_X - 19, -depth)
+    Tab.ruleDepth = depth
+end
+
+-- The example: the column's width, and down to the frame's bottom edge, less
+-- the button under it.
 local function drawPreview()
     -- Made at the first draw, never with the tab at AUCTION_HOUSE_SHOW: a
     -- GameTooltip made there (under the tab or UIParent alike) reports itself
@@ -135,7 +160,8 @@ local function drawPreview()
     local holder = Tab.previewHolder
     local top, bottom = holder:GetTop(), frame:GetBottom()
     GH.Tooltip.Preview(previewTip, frame, holder, false, holder:GetWidth(),
-        top and bottom and (top - bottom - 16) or nil)
+        top and bottom and (top - bottom - 16 - BUTTON_GAP - BUTTON_H) or nil)
+    layout()
 end
 
 local function drawSummary()
@@ -149,6 +175,7 @@ local function drawSummary()
         r.value:SetText(v or "")
     end
     Tab.lastHeader:SetShown(s.auctions ~= nil)
+    layout()
 end
 
 -- From Scan.UpdateUI, four times a second while the auction house is open:
@@ -182,7 +209,7 @@ local function section(list, x, y, width)
         local value = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         value:SetPoint("TOPRIGHT", frame, "TOPLEFT", x + width, y)
         value:SetJustifyH("RIGHT")
-        rows[row[1]] = { label = label, value = value }
+        rows[row[1]] = { label = label, value = value, y = y }
         if row[3] then
             -- Its meaning on hover: a font string takes no mouse, a frame over it does.
             local hover = CreateFrame("Frame", nil, frame)
@@ -236,27 +263,26 @@ local function build()
     Tab.lastHeader = text(frame, "GameFontNormal", 20, y - 10)
     Tab.lastHeader:SetText("Your last scan")
     section(LAST, 32, y - 32, LEFT_W - 12)
-    -- The column rule, down to the bottom edge.
-    local sep = frame:CreateTexture(nil, "ARTWORK")
+    -- The column rule (layout() sets its length).
+    sep = frame:CreateTexture(nil, "ARTWORK")
     sep:SetColorTexture(1, 0.82, 0, 0.25)
-    sep:SetPoint("TOPLEFT", frame, "TOPLEFT", RIGHT_X - 20, -134)
-    sep:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", RIGHT_X - 19, 16)
+    Tab.rule = sep
 
-    -- Lower right: the way to the settings, then an example tooltip with them.
+    -- Lower right: an example tooltip with the settings, then the way to them.
     text(frame, "GameFontNormal", RIGHT_X, -138):SetText("Item tooltip")
     local options = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    options:SetSize(170, 24)
-    options:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -20, -132)
+    options:SetSize(170, BUTTON_H)
     options:SetText("Configure tooltips")
     options:SetScript("OnClick", function() GH.Options.Open() end)
     Tab.optionsButton = options
     text(frame, "GameFontDisableSmall", RIGHT_X, -162):SetText(
         "Example with your settings. Prices are illustrative.")
     local holder = CreateFrame("Frame", nil, frame)
-    holder:SetPoint("TOPLEFT", frame, "TOPLEFT", RIGHT_X, -184)
+    holder:SetPoint("TOPLEFT", frame, "TOPLEFT", RIGHT_X, PREVIEW_Y)
     holder:SetPoint("RIGHT", frame, "RIGHT", -20, 0)
     holder:SetHeight(1)
     Tab.previewHolder = holder
+    layout()
 
     frame:SetScript("OnShow", function()
         local small = Scan.SmallControl()

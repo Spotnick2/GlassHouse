@@ -71,6 +71,24 @@ eq(Tab.optionsButton:GetText(), "Configure tooltips", "  and a Configure tooltip
 check(Tab.preview:GetNumPoints() > 0, "  the example is anchored once drawn (SetOwner drops earlier points, WowTestKit #145)")
 eq(select(2, Tab.preview:GetPoint(1)), Tab.previewHolder, "  on its place in the right column")
 eq(select(2, Tab.optionsButton:GetPoint(1)), Tab.frame, "  the button anchored to the tab, never to the example")
+-- Under the example, aligned with it (the UX re-review); the column rule ends
+-- at the lower of the two columns' content.
+Tab.preview:SetHeight(200)
+Tab.Refresh()
+Tab.preview:SetHeight(200)   -- Preview may lay the tooltip out again; the size the layout reads
+Tab.Refresh()
+local h = Tab.preview:GetHeight() * Tab.preview:GetScale()
+local _, _, _, bx, by = Tab.optionsButton:GetPoint(1)
+check(bx == 390 and by == -(184 + h + 10), "  the button just under the example, at its left edge")
+eq(Tab.ruleDepth, 184 + h + 10 + 24, "  the column rule down to the button's bottom")
+eq(select(5, Tab.rule:GetPoint(2)), -Tab.ruleDepth, "  drawn to there")
+Tab.preview:SetHeight(10)
+Tab.rows.noLink.label:Show()
+Tab.Refresh()
+Tab.preview:SetHeight(10)
+Tab.Refresh()
+eq(Tab.ruleDepth, -Tab.rows.noLink.y + 14, "  or to the left column's last row when that's lower")
+Tab.rows.noLink.label:Hide()
 eq(Tab.rows.scans.label:GetText(), "Contributing scans", "the scans row reads Contributing scans")
 GameTooltip:Hide()
 Tab.rows.scans.hover._scripts.OnEnter(Tab.rows.scans.hover)
@@ -97,7 +115,7 @@ for _, w in ipairs(WoW.frames) do
 end
 quantity:SetChecked(true)
 quantity._scripts.OnClick(quantity)
-check(tipText(Tab.preview):find("Available = 212 in 14 auctions", 1, true), "  so does a switch on the options page")
+check(tipText(Tab.preview):find("Available = 212 items · 14 auctions", 1, true), "  so does a switch on the options page")
 quantity:SetChecked(false)
 quantity._scripts.OnClick(quantity)
 GH.Options.panel:Hide()

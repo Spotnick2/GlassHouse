@@ -161,12 +161,54 @@ local function footer(tooltip, v, lines, pricesShown, marketShown)
     if text then row(tooltip, text, nil, nil, MUTED) end
 end
 
+-- Half a blank line between groups (the UX re-review: full blank lines made a
+-- real item's tooltip tall). Blizzard's blank line (AddLine(" "),
+-- SharedTooltipTemplates.lua:116) with its font string in a font half
+-- GameTooltipText's size. A tooltip reuses its line font strings for the next
+-- thing it shows, so each one goes back to its font when the tooltip is
+-- cleared (every new content clears it first; GameTooltip.xml's own
+-- OnTooltipCleared clears the money frames there) or hidden. A tooltip without
+-- a name (no TextLeftN to find) gets the full blank line.
+local gapFont
+local shrunk = setmetatable({}, { __mode = "k" })   -- tooltip -> { [font string] = its own font }
+local function restoreLines(tooltip)
+    local saved = shrunk[tooltip]
+    if not saved then return end
+    for line, font in pairs(saved) do
+        line:SetFontObject(font)
+        saved[line] = nil
+    end
+end
+local function gap(tooltip)
+    tooltip:AddLine(" ")
+    local name = tooltip:GetName()
+    local line = name and rawget(_G, name .. "TextLeft" .. tooltip:NumLines())
+    local base = rawget(_G, "GameTooltipText")
+    if not (line and base) then return end
+    if not gapFont then
+        local file, size, flags = base:GetFont()
+        if not (file and size) then return end
+        gapFont = CreateFont("GlassHouseTooltipGap")
+        gapFont:SetFont(file, math.max(1, math.floor(size / 2 + 0.5)), flags or "")
+    end
+    local saved = shrunk[tooltip]
+    if not saved then
+        saved = {}
+        shrunk[tooltip] = saved
+        tooltip:HookScript("OnTooltipCleared", restoreLines)
+        tooltip:HookScript("OnHide", restoreLines)
+    end
+    if saved[line] == nil then saved[line] = line:GetFontObject() or base end
+    line:SetFontObject(gapFont)
+end
+Tooltip.GapFont = function() return gapFont end   -- for the tests
+
 -- Draws figures `v` on `tooltip`, the lines `lines` turns on; `shift` is
 -- whether Shift is held. The real tooltip and both previews share it:
 --   Lowest buyout · each          12g 34s
 --   Stack of 20                   246g 80s     (off, with Shift, or always)
 --   Market value                  13g 10s
---   Available            212 in 14 auctions
+--   Available        212 items · 14 auctions
 --
 --   Craft cost · each             8g 2s
 --   Profit after AH cut           3g 70s 30c   (green; a loss in red)
@@ -176,9 +218,9 @@ end
 --   AH after cut                  11g 72s 30c
 --
 --   Seen 3 h ago                               (muted)
--- The three groups (prices, crafting, vendor) are kept apart by a blank line,
--- Blizzard's own (GameTooltip_AddBlankLineToTooltip, SharedTooltipTemplates.lua:116),
--- and the footer too once two groups show: one price and its age stay compact.
+-- The three groups (prices, crafting, vendor) are kept apart by half a blank
+-- line (gap, above), and the footer too once two groups show: one price and
+-- its age stay compact.
 -- A variant's link without its own price says "any variant" on its price; the
 -- market figures are always the item's, so they say it for any variant's link.
 function Tooltip.Render(tooltip, v, lines, shift)
@@ -187,7 +229,7 @@ function Tooltip.Render(tooltip, v, lines, shift)
     -- Before a group's first row: a blank line when another group came first.
     local function begin()
         if open then return end
-        if groups > 0 then tooltip:AddLine(" ") end
+        if groups > 0 then gap(tooltip) end
         groups, open = groups + 1, true
     end
     local function close() open = false end
@@ -212,7 +254,8 @@ function Tooltip.Render(tooltip, v, lines, shift)
     end
     if lines.quantity and v.q then
         begin()
-        row(tooltip, "Available" .. anyItem, string.format("%s in %s", GH.Count(v.q), plural(v.a, "auction")))
+        row(tooltip, "Available" .. anyItem, string.format("%s %s · %s", GH.Count(v.q),
+            v.q == 1 and "item" or "items", plural(v.a, "auction")))
         marketShown = true
     end
     close()
@@ -245,7 +288,7 @@ function Tooltip.Render(tooltip, v, lines, shift)
         row(tooltip, "AH after cut", GH.Money(afterCut), nil, MUTED)
         pricesShown = true
     end
-    if groups > 1 then tooltip:AddLine(" ") end
+    if groups > 1 then gap(tooltip) end
     footer(tooltip, v, lines, pricesShown, marketShown)
 end
 

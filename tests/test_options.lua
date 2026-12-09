@@ -168,7 +168,7 @@ Options.Refresh()
 text = previewText()
 check(text:find("Vendor price = " .. GH.Money(125000), 1, true) and text:find("Vendoring pays more", 1, true)
     and text:find("AH after cut = " .. GH.Money(117230), 1, true), "every line: the vendor's 12g 50s beats 11g 72s 30c")
-check(text:find("Available = 212 in 14 auctions", 1, true), "  the quantity line")
+check(text:find("Available = 212 items · 14 auctions", 1, true), "  the quantity line")
 for _, k in ipairs({ "market", "quantity", "vendor", "stack" }) do GH.db.settings.lines[k] = nil end
 
 -- A preview wider than its column is scaled down to fit it, never past it.
