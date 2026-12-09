@@ -499,10 +499,15 @@ button's `OnClick`) runs Blizzard's code insecure, and its writes then taint the
 README: the bags, even in combat later). `Click()` or `ConfirmPost()` from our code does the same.
 Registering a callback in Blizzard's `PopupEventManager` writes into its registry, so it's avoided
 too. So:
-- **Detection:** post-hooks (`hooksecurefunc`) on `AuctionHouseFrame`'s `StartItemBuyout` and
-  `BuyDialog`'s `SetItemID`, our own event frame for `COMMODITY_PRICE_UPDATED`, and a poll of our
-  own (10 times a second, only while a sell frame, the BuyDialog or a pending buyout is shown) that
-  calls the read-only getters, `StaticPopup_FindVisible` and `C_` functions. Codex found no
+- **Detection:** post-hooks (`hooksecurefunc`) on the two sell frames' `UpdatePostButtonState`
+  (every change of item, quantity or price reaches it through `UpdatePostState`, `SellFrame.lua:298, 338-341`) and the
+  commodity sell frame's `SetItem` (its stack count is set after its Post state updates,
+  `CommoditiesSellFrame.lua:173`: the hook runs after the whole method), on `AuctionHouseFrame`'s
+  `StartItemBuyout` and on `BuyDialog`'s `SetItemID`; our own event frame for
+  `COMMODITY_PRICE_UPDATED`; and a poll of our own (10 times a second, only while a sell frame, the
+  BuyDialog or a pending buyout is shown) as a backstop and for hiding. The hooks run before the
+  next input, so no click lands between a change and its check (Codex round 2, F4). All of them
+  call only the read-only getters, `StaticPopup_FindVisible` and `C_` functions; Codex found no
   taint-producing write in these.
 - **Our frames are ours:** parented to UIParent, never to a Blizzard frame, writing no field of
   one.
@@ -521,12 +526,14 @@ too. So:
   multisell's `DisabledOverlay` at 1500). It reads "Below vendor" in red, and a line under it gives
   the figures without hovering ("A vendor pays 1g 20s; this sells for 95s after the cut"). A click
   hides it: **acknowledged** for these values (item, quantity, unit). The player then clicks Post,
-  on Blizzard's own secure path. The poll re-checks while acknowledged: any change of item,
-  quantity or price shows it again (the commodity frame sets the stack count after its Post state
-  updates, `CommoditiesSellFrame.lua:153`: the poll reads the final values). Hiding the sell frame
-  or posting clears the acknowledgement.
-- Pointer only: the sell frames have no gamepad shortcut to Post. The gamepad cursor is a pointer,
-  and the cover catches it.
+  on Blizzard's own secure path. The hooks re-check while acknowledged: any change of item,
+  quantity or price shows it again before the next click. Hiding the sell frame or posting clears
+  the acknowledgement.
+- **The second click is for the pointer only** (mouse, and the gamepad's cursor mode). Gamepad
+  Smart Navigation focuses Blizzard's own buttons in a panel and sends them `MouseDown`/`MouseUp`
+  directly (`Blizzard_GamepadSmartNavigation/SmartNavigation.lua:1639`), past the cover (Codex
+  round 2, F7). There the guard is the warning line, which stays visible under the Post button
+  while the values are below vendor, acknowledged or not.
 
 **The buying guard (over the market value) is a warning on Blizzard's confirmation:** a
 mouse-transparent Glass House frame beside Blizzard's Buy Now (the BuyDialog) or Accept (the
@@ -540,7 +547,10 @@ There's no acknowledgement state.
   rising. Cleared when the dialog hides.
 - Items: the hook keeps `(auctionID, buyout)`; the poll finds the visible `BUYOUT_AUCTION` popup
   whose `data.auctionID` matches. `C_AuctionHouse.GetAuctionInfoByID(auctionID)` gives the
-  `itemKey` (`itemSuffix` tells a variant). The quantity comes from the item buy frame's selected
+  `itemKey` and the `itemLink`. A variant is told from the link, by the scan's own parser
+  (`Store.KeysFor`; `itemKey.itemSuffix` isn't measured on Forever, whose suffixes are bonus IDs,
+  `docs/FOREVER-PROBE.md`); armor and weapons without a link get no warning (Codex round 2, F6).
+  The quantity comes from the item buy frame's selected
   row when its auction ID matches; otherwise there is no warning (the Bids tab, a stackable
   non-commodity without its row).
 - **No warning when:** no market value (no stats, or saturated over ~163x the lowest); the item is
@@ -568,6 +578,10 @@ its scroll column; `/gh guard vendor|overpay on/off`.
   simplification); F3 the commodity quote from the event, falling too; F4 acknowledgements scoped
   to one attempt and re-checked by the poll; F5 the target's strata; F6 the auction identified
   before a warning, and bids stated as not covered.
+- Round 2: F1-F3 and F5 resolved. F4 (BLOCKER) a poll leaves up to 100 ms for a click: the
+  sell frames' own `UpdatePostButtonState` and `SetItem` are hooked; F6 variants from the link,
+  not `itemSuffix`; F7 (BLOCKER) Smart Navigation presses Post past the cover: the second click is
+  promised for the pointer only, the warning line for the gamepad.
 
 ### Repo skeleton (from GuildSpy)
 TOC `## Interface: 16001`, `X-Curse-Project-ID: 1857732`; `.pkgmeta` externals pinned (LibGlass
