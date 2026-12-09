@@ -166,6 +166,17 @@ function WoW.auctionHouse()
     return ah
 end
 
+-- WowTestKit #145: on the client, SetOwner drops the tooltip's points unless
+-- the anchor is ANCHOR_PRESERVE (a preview anchored before it never showed in
+-- game, GlassHouse#28); the kit keeps them.
+do
+    local kitSetOwner = WoW.Methods.SetOwner
+    WoW.Methods.SetOwner = function(tt, owner, anchor, ...)
+        kitSetOwner(tt, owner, anchor, ...)
+        if anchor ~= "ANCHOR_PRESERVE" then WoW.Methods.ClearAllPoints(tt) end
+    end
+end
+
 -- Large numbers with the client's separator (Blizzard_SharedXML/FormattingUtil.lua:41,
 -- LARGE_NUMBER_SEPERATOR "," on an English client): 35801 -> "35,801".
 LARGE_NUMBER_SEPERATOR = ","

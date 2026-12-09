@@ -12,11 +12,13 @@
 --   Last scanned 3 h ago, at 01:01 · Horde, PvE
 --   Keep the auction house open until the scan finishes.
 --   ----------------------------------------------------------------
---   Saved prices                 | Item tooltip
---     Items and variants  35,801 |   (an example, with your settings)
---     Scans they come from     5 |   [Configure tooltips]
+--   Saved prices                 | Item tooltip      [Configure tooltips]
+--     Items and variants  35,801 | Example with your settings. ...
+--     Contributing scans       5 |   (the example tooltip)
 --   Your last scan               |
 --     Auctions read ...          |
+-- The button has its own place on the heading's row: in game the example once
+-- failed to show, and a button anchored under it went with it (#28).
 -- The last scan's time shows once, at the top. The small button by the gold is
 -- hidden while the tab shows: the same control twice on one screen.
 
@@ -36,8 +38,10 @@ local shown = {}         -- what the summary was drawn from: { t, report, phase 
 
 -- The figures' rows, by section: a key, its label.
 local SAVED = {
-    { "prices", "Items and variants" },
-    { "scans", "Scans they come from" },
+    { "prices", "Items and variants", "How many items, and weapon or armor variants (\"of the Bear\"), "
+        .. "have a saved price for this market." },
+    { "scans", "Contributing scans", "How many scans the saved prices come from: an item a newer scan "
+        .. "didn't see keeps the price from the last scan that did." },
 }
 local LAST = {
     { "auctions", "Auctions read" },
@@ -118,11 +122,13 @@ local function source()
     return newest and newest.t or false, GH.db and GH.db.scanReport or false, Scan.Phase()
 end
 
+-- The example: the column's width, and down to the frame's bottom edge.
 local function drawPreview()
     if not previewTip then return end
-    previewTip:ClearAllPoints()
-    previewTip:SetPoint("TOPLEFT", Tab.previewHolder, "TOPLEFT", 0, 0)
-    GH.Tooltip.Preview(previewTip, frame, false, Tab.previewHolder:GetWidth())
+    local holder = Tab.previewHolder
+    local top, bottom = holder:GetTop(), frame:GetBottom()
+    GH.Tooltip.Preview(previewTip, frame, holder, false, holder:GetWidth(),
+        top and bottom and (top - bottom - 16) or nil)
 end
 
 local function drawSummary()
@@ -170,6 +176,19 @@ local function section(list, x, y, width)
         value:SetPoint("TOPRIGHT", frame, "TOPLEFT", x + width, y)
         value:SetJustifyH("RIGHT")
         rows[row[1]] = { label = label, value = value }
+        if row[3] then
+            -- Its meaning on hover: a font string takes no mouse, a frame over it does.
+            local hover = CreateFrame("Frame", nil, frame)
+            hover:SetAllPoints(label)
+            hover:SetScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:AddLine(row[2], 1, 1, 1)
+                GameTooltip:AddLine(row[3], nil, nil, nil, true)
+                GameTooltip:Show()
+            end)
+            hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            rows[row[1]].hover = hover
+        end
         y = y - 20
     end
     return y
@@ -210,25 +229,29 @@ local function build()
     Tab.lastHeader = text(frame, "GameFontNormal", 20, y - 10)
     Tab.lastHeader:SetText("Your last scan")
     section(LAST, 32, y - 32, LEFT_W - 12)
-    rule(RIGHT_X - 20, -134, RIGHT_X - 19, -400)
+    -- The column rule, down to the bottom edge.
+    local sep = frame:CreateTexture(nil, "ARTWORK")
+    sep:SetColorTexture(1, 0.82, 0, 0.25)
+    sep:SetPoint("TOPLEFT", frame, "TOPLEFT", RIGHT_X - 20, -134)
+    sep:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", RIGHT_X - 19, 16)
 
-    -- Lower right: an example tooltip with the saved settings, and the way to them.
+    -- Lower right: the way to the settings, then an example tooltip with them.
     text(frame, "GameFontNormal", RIGHT_X, -138):SetText("Item tooltip")
-    local holder = CreateFrame("Frame", nil, frame)
-    holder:SetPoint("TOPLEFT", frame, "TOPLEFT", RIGHT_X, -160)
-    holder:SetSize(360, 1)
-    Tab.previewHolder = holder
-    previewTip = CreateFrame("GameTooltip", "GlassHouseTabPreview", frame, "GameTooltipTemplate")
-    Tab.preview = previewTip
-    local caption = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    caption:SetPoint("TOPLEFT", previewTip, "BOTTOMLEFT", 0, -6)
-    caption:SetText("With your settings; illustrative prices.")
     local options = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
     options:SetSize(170, 24)
-    options:SetPoint("TOPLEFT", caption, "BOTTOMLEFT", 0, -8)
+    options:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -20, -132)
     options:SetText("Configure tooltips")
     options:SetScript("OnClick", function() GH.Options.Open() end)
     Tab.optionsButton = options
+    text(frame, "GameFontDisableSmall", RIGHT_X, -162):SetText(
+        "Example with your settings. Prices are illustrative.")
+    local holder = CreateFrame("Frame", nil, frame)
+    holder:SetPoint("TOPLEFT", frame, "TOPLEFT", RIGHT_X, -184)
+    holder:SetPoint("RIGHT", frame, "RIGHT", -20, 0)
+    holder:SetHeight(1)
+    Tab.previewHolder = holder
+    previewTip = CreateFrame("GameTooltip", "GlassHouseTabPreview", frame, "GameTooltipTemplate")
+    Tab.preview = previewTip
 
     frame:SetScript("OnShow", function()
         local small = Scan.SmallControl()

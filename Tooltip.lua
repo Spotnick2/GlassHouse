@@ -167,38 +167,58 @@ end
 --   Stack of 20                   246g 80s     (off, with Shift, or always)
 --   Market value                  13g 10s
 --   Available            212 in 14 auctions
+--
 --   Craft cost · each             8g 2s
 --   Profit after AH cut           3g 70s 30c   (green; a loss in red)
+--
 --   Vendor price                  12g 50s      (only when it pays more)
 --   Vendoring pays more                        (orange)
 --   AH after cut                  11g 72s 30c
+--
 --   Seen 3 h ago                               (muted)
+-- The three groups (prices, crafting, vendor) are kept apart by a blank line,
+-- Blizzard's own (GameTooltip_AddBlankLineToTooltip, SharedTooltipTemplates.lua:116),
+-- and the footer too once two groups show: one price and its age stay compact.
 -- A variant's link without its own price says "any variant" on its price; the
 -- market figures are always the item's, so they say it for any variant's link.
 function Tooltip.Render(tooltip, v, lines, shift)
     local pricesShown, marketShown = false, false
+    local groups, open = 0, false
+    -- Before a group's first row: a blank line when another group came first.
+    local function begin()
+        if open then return end
+        if groups > 0 then tooltip:AddLine(" ") end
+        groups, open = groups + 1, true
+    end
+    local function close() open = false end
     if lines.lowest then
+        begin()
         row(tooltip, v.exact and "Lowest buyout · each" or "Lowest buyout · any variant", GH.Money(v.copper))
         pricesShown = true
     end
     local stack = v.stack
     if stack and stack > 1 and (lines.stack == "always" or (lines.stack == "shift" and shift)) then
+        begin()
         row(tooltip, "Stack of " .. stack, GH.Money(v.copper * stack))
         pricesShown = true
     end
     -- The market lines are the item's: "any variant" for any variant's link (Codex on #25).
     local anyItem = v.variant and " · any variant" or ""
     if lines.market and v.q then
+        begin()
         row(tooltip, "Market value" .. anyItem, v.market and GH.Money(v.market)
             or (v.variant and "over 163x the item's lowest" or "over 163x the lowest"))
         marketShown = true
     end
     if lines.quantity and v.q then
+        begin()
         row(tooltip, "Available" .. anyItem, string.format("%s in %s", GH.Count(v.q), plural(v.a, "auction")))
         marketShown = true
     end
+    close()
     local craft = v.craft
     if lines.craft and craft then
+        begin()
         if craft.partial then
             row(tooltip, "Craft cost · each", "at least " .. GH.Money(craft.cost))
             row(tooltip, plural(craft.unpriced, "reagent") .. " unpriced: no profit shown", nil, nil, MUTED)
@@ -213,14 +233,17 @@ function Tooltip.Render(tooltip, v, lines, shift)
         end
         pricesShown = true
     end
+    close()
     -- Only when the vendor pays more: the client shows its own sell price.
     local afterCut = math.floor(v.copper * CUT)
     if lines.vendor and v.vendor and v.vendor > afterCut then
+        begin()
         row(tooltip, "Vendor price", GH.Money(v.vendor))
         row(tooltip, "Vendoring pays more", nil, nil, ADVICE)
         row(tooltip, "AH after cut", GH.Money(afterCut), nil, MUTED)
         pricesShown = true
     end
+    if groups > 1 then tooltip:AddLine(" ") end
     footer(tooltip, v, lines, pricesShown, marketShown)
 end
 
@@ -238,12 +261,17 @@ function Tooltip.Example()
 end
 
 -- A preview on `tip` (a GameTooltip of ours): the example item with the
--- saved settings, Shift held or not, scaled down to `maxWidth` if wider. It
--- stays in its owner's strata: a GameTooltip's own (TOOLTIP) would draw the
--- tab's example over the Settings window opened above the auction house, and
--- over the real tooltips.
-function Tooltip.Preview(tip, owner, shift, maxWidth)
+-- saved settings, Shift held or not, its top left on `anchor`, scaled down to
+-- fit `maxWidth` x `maxHeight`. SetOwner comes first: with ANCHOR_NONE it
+-- drops the points set before it, and a preview anchored first never showed
+-- (the tab, in game, 2026-12-09; Blizzard anchors after it too,
+-- SharedTooltipTemplates.lua:34-35). It stays in its owner's strata: a
+-- GameTooltip's own (TOOLTIP) would draw the tab's example over the Settings
+-- window opened above the auction house, and over the real tooltips.
+function Tooltip.Preview(tip, owner, anchor, shift, maxWidth, maxHeight)
     tip:SetOwner(owner, "ANCHOR_NONE")
+    tip:ClearAllPoints()
+    tip:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
     tip:SetFrameStrata(owner:GetFrameStrata())
     tip:SetFrameLevel(owner:GetFrameLevel() + 10)
     tip:SetScale(1)
@@ -255,9 +283,12 @@ function Tooltip.Preview(tip, owner, shift, maxWidth)
         tip:AddLine("Prices on tooltips are off.", MUTED[1], MUTED[2], MUTED[3])
     end
     tip:Show()
-    local w = tip:GetWidth()
     -- A column not laid out yet measures 0: the caller draws again once it is.
-    if maxWidth and maxWidth > 0 and w and w > maxWidth then tip:SetScale(maxWidth / w) end
+    local scale = 1
+    local w, h = tip:GetWidth(), tip:GetHeight()
+    if maxWidth and maxWidth > 0 and w and w > maxWidth then scale = maxWidth / w end
+    if maxHeight and maxHeight > 0 and h and h * scale > maxHeight then scale = maxHeight / h end
+    tip:SetScale(scale)
 end
 
 -- The saved lines keep only what the owner changed: a missing one reads its

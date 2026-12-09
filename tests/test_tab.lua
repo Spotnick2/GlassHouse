@@ -65,6 +65,15 @@ check(Tab.preview:IsShown() and tipText(Tab.preview):find("Lowest buyout · each
     "the tab shows an example tooltip")
 check(not tipText(Tab.preview):find("Stack of", 1, true), "  without Shift: the stack line (With Shift) not there")
 eq(Tab.optionsButton:GetText(), "Configure tooltips", "  and a Configure tooltips button")
+check(Tab.preview:GetNumPoints() > 0, "  the example is anchored once drawn (SetOwner drops earlier points, WowTestKit #145)")
+eq(select(2, Tab.preview:GetPoint(1)), Tab.previewHolder, "  on its place in the right column")
+eq(select(2, Tab.optionsButton:GetPoint(1)), Tab.frame, "  the button anchored to the tab, never to the example")
+eq(Tab.rows.scans.label:GetText(), "Contributing scans", "the scans row reads Contributing scans")
+GameTooltip:Hide()
+Tab.rows.scans.hover._scripts.OnEnter(Tab.rows.scans.hover)
+check(GameTooltip:IsShown() and table.concat(GameTooltip._lines or {}, " "):find("keeps the price from the last scan", 1, true),
+    "  its meaning on hover")
+Tab.rows.scans.hover._scripts.OnLeave(Tab.rows.scans.hover)
 Tab.preview:SetFrameStrata("TOOLTIP")       -- GameTooltipTemplate's own strata
 Tab.Refresh()
 eq(Tab.preview:GetFrameStrata(), Tab.frame:GetFrameStrata(), "  the example in the tab's strata, under the Settings window")

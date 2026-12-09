@@ -127,6 +127,23 @@ local function footerOf(v, ls)
     local out = linesOf(t)
     return out[#out]
 end
+-- The groups: prices, crafting and vendor apart, by a blank line; the footer
+-- too once two groups show, not under a lone price.
+local gv = { copper = 100, seenAt = now, exact = true, stack = 1, vendor = 200, craft = { cost = 50 } }
+local function blanks(ls)
+    local t = CreateFrame("GameTooltip", nil, UIParent)
+    Tooltip.Render(t, gv, ls, false)
+    local out, n = linesOf(t), 0
+    for _, s in ipairs(out) do if s == " " then n = n + 1 end end
+    return n, out
+end
+local n, gl = blanks({ lowest = true, craft = true, vendor = true })
+eq(n, 3, "three groups: a blank line between each, and before the footer")
+check(gl[2] == " " and gl[1]:find("^Lowest buyout") and gl[3]:find("^Craft cost"), "  the first one after the prices")
+eq((blanks({ lowest = true })), 0, "a lone price and its footer: no blank line")
+eq((blanks({ craft = true })), 0, "  nor a lone group of another kind")
+eq((blanks({ lowest = true, vendor = true })), 2, "two groups: one between them, one before the footer")
+
 local fv = { copper = 20, seenAt = now, exact = true, market = 27, q = 1, a = 1, marketAt = now - 7200 }
 eq(footerOf(fv, { lowest = true, market = true }), "Seen just now, market 2 h ago", "the footer: both ages when they differ")
 eq(footerOf(fv, { market = true }), "Seen 2 h ago", "  the market's alone when only it shows")

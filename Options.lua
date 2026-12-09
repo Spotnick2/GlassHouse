@@ -104,10 +104,12 @@ local DETAILS = {
 local function build()
     controls = {}
     Options.controls = controls
-    -- A dark backing behind our page only, so the world doesn't show through.
+    -- A dark backing behind our page only, so the world doesn't show through
+    -- (0.55 still let the world's names through the hints, 2026-12-09).
     local backing = panel:CreateTexture(nil, "BACKGROUND")
     backing:SetAllPoints(panel)
-    backing:SetColorTexture(0, 0, 0, 0.55)
+    backing:SetColorTexture(0, 0, 0, 0.85)
+    Options.backing = backing
 
     local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", PAD, -PAD)
@@ -162,7 +164,7 @@ local function build()
 
     y = header(page, y, "Pricing")
     lineCheck("lowest", "Lowest buyout", "The cheapest buyout, per item.")
-    lineCheck("market", "Market value", "What it usually sells for.")
+    lineCheck("market", "Market value", "Estimated from the lowest listed buyout prices.")
     lineCheck("quantity", "Available quantity", "How many are listed, in how many auctions.")
 
     -- The stack price: a dropdown of three.
@@ -196,12 +198,16 @@ local function build()
     ph:SetPoint("TOPLEFT", 0, 0)
     ph:SetText("Preview")
 
-    -- Normal / Shift held: the preview's own state, never the setting.
-    local function toggle(label, shift, anchor)
-        local b = CreateFrame("Button", nil, right, "UIPanelButtonTemplate")
-        b:SetSize(96, 22)
-        if anchor then b:SetPoint("LEFT", anchor, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", right, "TOPLEFT", 0, -22) end
-        b:SetText(label)
+    -- Normal / Shift held: the preview's own state, never the setting. Two
+    -- radio buttons, so the selected one stays marked (a button's highlight
+    -- looked like hover).
+    local function toggle(label, shift, x)
+        local b = CreateFrame("CheckButton", nil, right, "UIRadioButtonTemplate")
+        b:SetPoint("TOPLEFT", right, "TOPLEFT", x, -26)
+        local text = right:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        text:SetPoint("LEFT", b, "RIGHT", 5, 0)
+        text:SetText(label)
+        b.label = text
         b:SetScript("OnClick", function()
             Options.previewShift = shift
             Options.Refresh()
@@ -209,8 +215,8 @@ local function build()
         b.shift = shift
         return b
     end
-    controls.normal = toggle("Normal", false)
-    controls.shift = toggle("Shift held", true, controls.normal)
+    controls.normal = toggle("Normal", false, 0)
+    controls.shift = toggle("Shift held", true, 100)
 
     previewHolder = CreateFrame("Frame", nil, right)
     previewHolder:SetPoint("TOPLEFT", right, "TOPLEFT", 0, -54)
@@ -248,20 +254,17 @@ function Options.Refresh()
     controls.stack:GenerateMenu()
     controls.stackText:SetFontObject(on and "GameFontHighlight" or "GameFontDisable")
 
-    -- The toggle: the selected one lit.
+    -- The toggle: exactly one selected.
     for _, b in ipairs({ controls.normal, controls.shift }) do
-        if b.shift == Options.previewShift then b:LockHighlight() else b:UnlockHighlight() end
+        b:SetChecked(b.shift == Options.previewShift)
     end
 
-    preview:ClearAllPoints()
-    preview:SetPoint("TOPLEFT", previewHolder, "TOPLEFT", 0, 0)
-    GH.Tooltip.Preview(preview, panel, Options.previewShift, Options.right:GetWidth())
-
-    local note = Options.previewShift and "Showing the tooltip with Shift held." or "Showing the tooltip without Shift."
-    if on and lines().stack == "shift" then
-        note = note .. " The stack price shows while Shift is held."
-    end
-    Options.note:SetText(note .. " Illustrative prices.")
+    -- Within the column: its width, and its height less the toggle and the note.
+    local rh = Options.right:GetHeight() or 0
+    GH.Tooltip.Preview(preview, panel, previewHolder, Options.previewShift, Options.right:GetWidth(),
+        rh > 0 and rh - 54 - 30 or nil)
+    Options.note:SetText((Options.previewShift and "Preview: Shift held." or "Preview: Normal.")
+        .. " Prices are illustrative.")
     if GH.Tab then GH.Tab.Refresh() end
 end
 

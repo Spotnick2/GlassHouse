@@ -61,8 +61,9 @@ check(text:find("Seen 3 h ago", 1, true), "  and the footer with the example's a
 Options.preview:SetFrameStrata("TOOLTIP")   -- GameTooltipTemplate's own strata
 Options.Refresh()
 eq(Options.preview:GetFrameStrata(), Options.panel:GetFrameStrata(), "  the preview in the page's strata, under real tooltips")
-check(Options.note:GetText():find("stack price shows while Shift is held", 1, true), "  with a note that it needs Shift")
-check(Options.note:GetText():find("Illustrative", 1, true), "  and that the prices are illustrative")
+eq(Options.note:GetText(), "Preview: Shift held. Prices are illustrative.", "  the note: which state, and illustrative")
+check(Options.preview:GetNumPoints() > 0, "  the preview is anchored once drawn (SetOwner drops earlier points, WowTestKit #145)")
+check(market.hint:GetText() == "Estimated from the lowest listed buyout prices.", "the market hint says listed buyouts, not sales")
 check(not text:find("Market value", 1, true), "  no market line while it's off")
 
 -- The switches sit under the master switch, indented; the details show on hover.
@@ -82,9 +83,11 @@ local normal, shift = Options.controls.normal, Options.controls.shift
 normal._scripts.OnClick(normal)
 check(not previewText():find("Stack of 20", 1, true), "Normal: no stack line (it needs Shift)")
 eq(rawget(GH.db.settings.lines, "stack"), nil, "  the stack setting untouched")
-check(Options.note:GetText():find("without Shift", 1, true), "  the note says which")
+eq(Options.note:GetText(), "Preview: Normal. Prices are illustrative.", "  the note says which")
+check(normal:GetChecked() and not shift:GetChecked(), "  one radio selected: Normal")
 shift._scripts.OnClick(shift)
 check(previewText():find("Stack of 20", 1, true), "Shift held: the stack line back")
+check(shift:GetChecked() and not normal:GetChecked(), "  one radio selected: Shift held")
 
 -- A switch writes the setting, only as a change, and redraws the preview.
 click(market)
@@ -107,7 +110,7 @@ check(radios[1].label == "Never" and radios[2].label == "With Shift" and radios[
 check(radios[2].isSelected() and not radios[3].isSelected(), "  With Shift selected by default")
 radios[3].set()
 eq(GH.db.settings.lines.stack, "always", "  Always saved")
-check(not Options.note:GetText():find("stack price shows while Shift", 1, true), "  no Shift note then")
+eq(Options.note:GetText(), "Preview: Shift held. Prices are illustrative.", "  the note unchanged by the setting")
 normal._scripts.OnClick(normal)
 check(previewText():find("Stack of 20", 1, true), "  and the preview shows the stack without Shift too")
 shift._scripts.OnClick(shift)
@@ -166,12 +169,19 @@ for _, k in ipairs({ "market", "quantity", "vendor", "stack" }) do GH.db.setting
 -- A preview wider than its column is scaled down to fit it, never past it.
 local tipW = CreateFrame("GameTooltip", nil, UIParent)
 tipW.GetWidth = function() return 500 end
-GH.Tooltip.Preview(tipW, UIParent, true, 300)
+tipW.GetHeight = function() return 400 end
+local spot = CreateFrame("Frame", nil, UIParent)
+GH.Tooltip.Preview(tipW, UIParent, spot, true, 300)
 check(math.abs(tipW:GetScale() - 0.6) < 1e-9, "a 500-wide preview in a 300 column: scale 0.6")
-GH.Tooltip.Preview(tipW, UIParent, true, 600)
+eq(select(2, tipW:GetPoint(1)), spot, "  anchored on its spot after SetOwner")
+GH.Tooltip.Preview(tipW, UIParent, spot, true, 600)
 eq(tipW:GetScale(), 1, "  one that fits: full size")
-GH.Tooltip.Preview(tipW, UIParent, true, 0)
+GH.Tooltip.Preview(tipW, UIParent, spot, true, 0)
 eq(tipW:GetScale(), 1, "  a column not laid out yet (0): left alone")
+GH.Tooltip.Preview(tipW, UIParent, spot, true, 600, 200)
+check(math.abs(tipW:GetScale() - 0.5) < 1e-9, "  400 tall in 200: scale 0.5")
+GH.Tooltip.Preview(tipW, UIParent, spot, true, 300, 300)
+check(math.abs(tipW:GetScale() - 0.6) < 1e-9, "  both limits: the smaller scale (0.6 wide, 0.75 tall)")
 
 -- The preview hides with the page.
 Options.panel:Hide()
