@@ -104,9 +104,9 @@ function Scan.IsOpen() return ahOpen end
 -- Wowhead Forever, 2026-12-08: every one is in a faction capital.
 local FACTION_AUCTIONEERS = {
     [8673] = true, [9856] = true, [8724] = true,                    -- Orgrimmar
-    [8672] = true, [8721] = true, [15675] = true, [15684] = true,   -- Undercity
-    [15686] = true,
-    [8674] = true,                                                  -- Thunder Bluff
+    [8672] = true, [8721] = true, [15675] = true, [15676] = true,   -- Undercity
+    [15682] = true, [15683] = true, [15684] = true, [15686] = true,
+    [8674] = true, [8722] = true,                                   -- Thunder Bluff
     [8670] = true, [8719] = true, [15659] = true,                   -- Stormwind
     [8671] = true, [8720] = true, [9859] = true,                    -- Ironforge
     [8723] = true, [15679] = true,                                  -- Darnassus

@@ -56,9 +56,20 @@ for _, case in ipairs({ { 9858, "9858" }, { 8661, "8661" }, { 257037, "257037" }
     eq(WoW.ah.calls, 0, "  and the server is never asked")
     WoW.fire("AUCTION_HOUSE_CLOSED")
 end
-WoW.npcAt(9856)                                  -- Auctioneer Grimful, Orgrimmar
+for _, id in ipairs({ 9856, 8722, 15676, 15682, 15683 }) do   -- Grimful (Orgrimmar), Gullem (Thunder
+    WoW.npcAt(id)                                             -- Bluff), Yarly, Cain, Naxxremis (Undercity)
+    WoW.fire("AUCTION_HOUSE_SHOW")
+    check(Scan.AtFactionHouse() and Scan.Auctioneer() == id, "auctioneer " .. id .. " is a faction house")
+    WoW.fire("AUCTION_HOUSE_CLOSED")
+end
+-- /gh status agrees with the button at a goblin house (Codex on #22).
+WoW.npcAt(9858)
 WoW.fire("AUCTION_HOUSE_SHOW")
-check(Scan.AtFactionHouse() and Scan.Auctioneer() == 9856, "Orgrimmar's Grimful is a faction house")
+newChat()
+SlashCmdList.GLASSHOUSE("status")
+local said = table.concat(newChat(), " | ")
+check(said:find("Next scan available: not at this auction house", 1, true)
+    and said:find("auctioneer 9858, not a faction house", 1, true), "/gh status says no scan here at a goblin house")
 WoW.fire("AUCTION_HOUSE_CLOSED")
 WoW.npcAt(8673)
 
