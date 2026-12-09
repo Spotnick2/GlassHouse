@@ -1,17 +1,11 @@
 -- Tooltip.lua: Glass House's lines on every item tooltip (bags, links,
 -- vendors, the auction house). Which lines show is GH.db.settings.lines
--- (docs/PLAN.md "The options panel"):
---   Auction (3 h ago)            12g 34s     the lowest price, with its age
---     a stack of 20              246g 80s    off, with Shift, or always
---   Market value                 13g 10s
---   212 with a buyout in 14 auctions
---   Craft cost                   8g 02s · profit 3g 70s
---   Vendor                       1g 50s (more than the AH's 1g 20s after the cut)
--- A variant's link without its own price shows its item's, "any variant".
+-- (docs/PLAN.md "The options panel"); Tooltip.Render shows the rows. Short
+-- labels and aligned values, the figures' age in a muted footer.
 --
 -- Tooltip.Values gathers an item's figures; Tooltip.Render draws them. The
--- options window's preview calls Render with example values, so it shows what
--- the real tooltip would.
+-- options page's and the tab's previews call Render with example values
+-- (Tooltip.Preview), so they show what the real tooltip would.
 --
 -- The hook is Shatter's (Tooltip.lua): TooltipDataProcessor.AddTooltipPostCall
 -- on Item, which runs after the tooltip's own lines on every rebuild (a
@@ -27,7 +21,6 @@ local GH = GlassHouse
 local Tooltip = {}
 GH.Tooltip = Tooltip
 
-local GOLD = { 1, 0.82, 0 }
 local CUT = 0.95                 -- the auction house keeps 5 % of a sale
 
 -- The lines' settings and their defaults (the owner's: "we'll readjust after
@@ -45,6 +38,23 @@ function GH.Money(copper)
 end
 
 -- How long ago a server time was: "just now", "12 min ago", "3 h ago", "2 d ago".
+-- 35801 as "35,801", with the client's own separator (FormatLargeNumber,
+-- Blizzard_SharedXML/FormattingUtil.lua:41).
+function GH.Count(n)
+    local f = rawget(_G, "FormatLargeNumber")
+    return f and f(n) or tostring(n)
+end
+
+-- The small explanatory text (hints, notes, captions): a small white font in a
+-- light grey. Blizzard's disabled grey (GameFontDisableSmall, 0.5) was too
+-- faint at play scale (the UX re-review).
+GH.HINT_GREY = 0.72
+function GH.HintText(parent, layer)
+    local fs = parent:CreateFontString(nil, layer or "ARTWORK", "GameFontHighlightSmall")
+    fs:SetTextColor(GH.HINT_GREY, GH.HINT_GREY, GH.HINT_GREY)
+    return fs
+end
+
 function GH.Ago(t)
     local s = math.max(0, GetServerTime() - t)
     if s < 60 then return "just now" end
@@ -109,7 +119,7 @@ end
 --------------------------------------------------------------------------------
 
 -- An item's figures for the lines `lines` turns on, or nil without a price:
--- { copper, seenAt, exact, variant, stack, market, q, a, vendor, craft }.
+-- { copper, seenAt, exact, variant, stack, market, q, a, marketAt, vendor, craft }.
 -- variant: the link names one variant. The market figures are always its
 -- item's, so they say "any variant" then, even beside the variant's own price.
 function Tooltip.Values(item, itemID, lines)
@@ -119,7 +129,7 @@ function Tooltip.Values(item, itemID, lines)
     local v = { copper = copper, seenAt = seenAt, exact = exact, variant = variantKey ~= nil }
     if itemID and lines.stack ~= "off" then v.stack = C_Item.GetItemMaxStackSizeByID(itemID) end
     if lines.market or lines.quantity then
-        v.market, v.q, v.a = GH.API.GetMarket(item)
+        v.market, v.q, v.a, v.marketAt = GH.API.GetMarket(item)
     end
     if itemID and lines.vendor and C_Item.GetItemInfo then
         v.vendor = select(11, C_Item.GetItemInfo(itemID))
@@ -128,55 +138,212 @@ function Tooltip.Values(item, itemID, lines)
     return v
 end
 
-local function line(tooltip, left, right)
+local function plural(n, word) return n .. " " .. word .. (n == 1 and "" or "s") end
+
+-- Colours: neutral labels, white values, a muted footer; colour only where it
+-- means something (a profit, a loss, vendoring paying more).
+local LABEL = { 0.85, 0.85, 0.85 }
+local MUTED = { 0.55, 0.55, 0.55 }
+local GAIN, LOSS, ADVICE = { 0.35, 1, 0.35 }, { 1, 0.4, 0.4 }, { 1, 0.65, 0.2 }
+local WHITE = { 1, 1, 1 }
+
+local function row(tooltip, left, right, rightColor, leftColor)
+    local l, r = leftColor or LABEL, rightColor or WHITE
     if right then
-        tooltip:AddDoubleLine(left, right, GOLD[1], GOLD[2], GOLD[3], 1, 1, 1)
+        tooltip:AddDoubleLine(left, right, l[1], l[2], l[3], r[1], r[2], r[3])
     else
-        tooltip:AddLine(left, GOLD[1], GOLD[2], GOLD[3])
+        tooltip:AddLine(left, l[1], l[2], l[3])
     end
 end
 
-local function plural(n, word) return n .. " " .. word .. (n == 1 and "" or "s") end
+-- The footer: how old the figures shown are. The lowest price and the market
+-- figures can come from different scans (a variant's own price beside its
+-- item's market): both ages show then.
+local function footer(tooltip, v, lines, pricesShown, marketShown)
+    local priceAge = pricesShown and GH.Ago(v.seenAt)
+    local marketAge = marketShown and GH.Ago(v.marketAt or v.seenAt)
+    local text
+    if priceAge and marketAge and priceAge ~= marketAge then
+        text = "Seen " .. priceAge .. ", market " .. marketAge
+    elseif priceAge or marketAge then
+        text = "Seen " .. (priceAge or marketAge)
+    end
+    if text then row(tooltip, text, nil, nil, MUTED) end
+end
+
+-- Half a blank line between groups (the UX re-review: full blank lines made a
+-- real item's tooltip tall). Blizzard's blank line (AddLine(" "),
+-- SharedTooltipTemplates.lua:116) with its font string in a font half
+-- GameTooltipText's size. A tooltip reuses its line font strings for the next
+-- thing it shows, so each one goes back to its font when the tooltip is
+-- cleared (every new content clears it first; GameTooltip.xml's own
+-- OnTooltipCleared clears the money frames there) or hidden. A tooltip without
+-- a name (no TextLeftN to find) gets the full blank line.
+local gapFont
+local shrunk = setmetatable({}, { __mode = "k" })   -- tooltip -> { [font string] = its own font }
+local function restoreLines(tooltip)
+    local saved = shrunk[tooltip]
+    if not saved then return end
+    for line, font in pairs(saved) do
+        line:SetFontObject(font)
+        saved[line] = nil
+    end
+end
+local function gap(tooltip)
+    tooltip:AddLine(" ")
+    local name = tooltip:GetName()
+    local line = name and rawget(_G, name .. "TextLeft" .. tooltip:NumLines())
+    local base = rawget(_G, "GameTooltipText")
+    if not (line and base) then return end
+    if not gapFont then
+        local file, size, flags = base:GetFont()
+        if not (file and size) then return end
+        gapFont = CreateFont("GlassHouseTooltipGap")
+        gapFont:SetFont(file, math.max(1, math.floor(size / 2 + 0.5)), flags or "")
+    end
+    local saved = shrunk[tooltip]
+    if not saved then
+        saved = {}
+        shrunk[tooltip] = saved
+        tooltip:HookScript("OnTooltipCleared", restoreLines)
+        tooltip:HookScript("OnHide", restoreLines)
+    end
+    if saved[line] == nil then saved[line] = line:GetFontObject() or base end
+    line:SetFontObject(gapFont)
+end
+Tooltip.GapFont = function() return gapFont end   -- for the tests
 
 -- Draws figures `v` on `tooltip`, the lines `lines` turns on; `shift` is
--- whether Shift is held. The real tooltip and the options' preview share it.
+-- whether Shift is held. The real tooltip and both previews share it:
+--   Lowest buyout · each          12g 34s
+--   Stack of 20                   246g 80s     (off, with Shift, or always)
+--   Market value                  13g 10s
+--   Available        212 items · 14 auctions
+--
+--   Craft cost · each             8g 2s
+--   Profit after AH cut           3g 70s 30c   (green; a loss in red)
+--
+--   Vendor price                  12g 50s      (only when it pays more)
+--   Vendoring pays more                        (orange)
+--   AH after cut                  11g 72s 30c
+--
+--   Seen 3 h ago                               (muted)
+-- The three groups (prices, crafting, vendor) are kept apart by half a blank
+-- line (gap, above), and the footer too once two groups show: one price and
+-- its age stay compact.
+-- A variant's link without its own price says "any variant" on its price; the
+-- market figures are always the item's, so they say it for any variant's link.
 function Tooltip.Render(tooltip, v, lines, shift)
-    local any = v.exact and "" or ", any variant"
-    if lines.lowest then
-        line(tooltip, "Auction" .. any .. " (" .. GH.Ago(v.seenAt) .. ")", GH.Money(v.copper))
+    local pricesShown, marketShown = false, false
+    local groups, open = 0, false
+    -- Before a group's first row: a blank line when another group came first.
+    local function begin()
+        if open then return end
+        if groups > 0 then gap(tooltip) end
+        groups, open = groups + 1, true
     end
-    -- The market lines are the item's: "any variant" for any variant's link (Codex on #25).
-    local anyItem = v.variant and ", any variant" or ""
+    local function close() open = false end
+    if lines.lowest then
+        begin()
+        row(tooltip, v.exact and "Lowest buyout · each" or "Lowest buyout · any variant", GH.Money(v.copper))
+        pricesShown = true
+    end
     local stack = v.stack
     if stack and stack > 1 and (lines.stack == "always" or (lines.stack == "shift" and shift)) then
-        line(tooltip, "  a stack of " .. stack, GH.Money(v.copper * stack))
+        begin()
+        row(tooltip, "Stack of " .. stack, GH.Money(v.copper * stack))
+        pricesShown = true
     end
+    -- The market lines are the item's: "any variant" for any variant's link (Codex on #25).
+    local anyItem = v.variant and " · any variant" or ""
     if lines.market and v.q then
-        line(tooltip, "Market value" .. anyItem, v.market and GH.Money(v.market)
+        begin()
+        row(tooltip, "Market value" .. anyItem, v.market and GH.Money(v.market)
             or (v.variant and "over 163x the item's lowest" or "over 163x the lowest"))
+        marketShown = true
     end
     if lines.quantity and v.q then
-        line(tooltip, string.format("%d with a buyout in %s%s", v.q, plural(v.a, "auction"),
-            v.variant and " (any variant)" or ""))
+        begin()
+        row(tooltip, "Available" .. anyItem, string.format("%s %s · %s", GH.Count(v.q),
+            v.q == 1 and "item" or "items", plural(v.a, "auction")))
+        marketShown = true
     end
+    close()
     local craft = v.craft
     if lines.craft and craft then
-        local right
+        begin()
+        -- A partial cost comes from the reagents' prices alone: the item's own
+        -- price, and its age in the footer, only with a profit (Codex on #29).
         if craft.partial then
-            right = string.format("at least %s (%s unpriced)", GH.Money(craft.cost), plural(craft.unpriced, "reagent"))
+            row(tooltip, "Craft cost · each", "at least " .. GH.Money(craft.cost))
+            row(tooltip, plural(craft.unpriced, "reagent") .. " unpriced: no profit shown", nil, nil, MUTED)
         else
+            pricesShown = true
+            row(tooltip, "Craft cost · each", GH.Money(craft.cost))
             local profit = math.floor(v.copper * CUT) - craft.cost
-            right = GH.Money(craft.cost) .. (profit >= 0 and " · profit " .. GH.Money(profit)
-                or " · loss " .. GH.Money(-profit))
+            if profit >= 0 then
+                row(tooltip, "Profit after AH cut", GH.Money(profit), GAIN)
+            else
+                row(tooltip, "Loss after AH cut", GH.Money(-profit), LOSS)
+            end
         end
-        line(tooltip, "Craft cost", right)
     end
+    close()
     -- Only when the vendor pays more: the client shows its own sell price.
     local afterCut = math.floor(v.copper * CUT)
     if lines.vendor and v.vendor and v.vendor > afterCut then
-        line(tooltip, "Vendor", string.format("%s (more than the AH's %s after the cut)", GH.Money(v.vendor),
-            GH.Money(afterCut)))
+        begin()
+        row(tooltip, "Vendor price", GH.Money(v.vendor))
+        row(tooltip, "Vendoring pays more", nil, nil, ADVICE)
+        row(tooltip, "AH after cut", GH.Money(afterCut), nil, MUTED)
+        pricesShown = true
     end
+    if groups > 1 then gap(tooltip) end
+    footer(tooltip, v, lines, pricesShown, marketShown)
+end
+
+-- The previews' figures (the options page and the tab): every line shows,
+-- whatever the auction house holds. Illustrative, and consistent: the stack is
+-- 20 x the lowest; the profit is the lowest after the 5 % cut (11g 72s 30c)
+-- minus the craft cost; the vendor's 12g 50s beats that 11g 72s 30c.
+function Tooltip.Example()
+    local seenAt = GetServerTime() - 3 * 3600
+    return {
+        copper = 123400, seenAt = seenAt, exact = true, variant = false, stack = 20,
+        market = 131000, q = 212, a = 14, marketAt = seenAt, vendor = 125000,
+        craft = Tooltip.Recipes() and { cost = 80200 } or nil,
+    }
+end
+
+-- A preview on `tip` (a GameTooltip of ours): the example item with the
+-- saved settings, Shift held or not, its top left on `anchor`, scaled down to
+-- fit `maxWidth` x `maxHeight`. SetOwner comes first: with ANCHOR_NONE it
+-- drops the points set before it, and a preview anchored first never showed
+-- (the tab, in game, 2026-12-09; Blizzard anchors after it too,
+-- SharedTooltipTemplates.lua:34-35). It stays in its owner's strata: a
+-- GameTooltip's own (TOOLTIP) would draw the tab's example over the Settings
+-- window opened above the auction house, and over the real tooltips.
+function Tooltip.Preview(tip, owner, anchor, shift, maxWidth, maxHeight)
+    tip:SetOwner(owner, "ANCHOR_NONE")
+    tip:ClearAllPoints()
+    tip:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
+    tip:SetFrameStrata(owner:GetFrameStrata())
+    tip:SetFrameLevel(owner:GetFrameLevel() + 10)
+    tip:SetScale(1)
+    tip:ClearLines()
+    tip:AddLine("Example item", 1, 1, 1)
+    if GH.db and GH.db.settings.tooltip then
+        Tooltip.Render(tip, Tooltip.Example(), Tooltip.Lines(), shift)
+    else
+        tip:AddLine("Prices on tooltips are off.", MUTED[1], MUTED[2], MUTED[3])
+    end
+    tip:Show()
+    -- A column not laid out yet measures 0: the caller draws again once it is.
+    local scale = 1
+    local w, h = tip:GetWidth(), tip:GetHeight()
+    if maxWidth and maxWidth > 0 and w and w > maxWidth then scale = maxWidth / w end
+    if maxHeight and maxHeight > 0 and h and h * scale > maxHeight then scale = maxHeight / h end
+    tip:SetScale(scale)
 end
 
 -- The saved lines keep only what the owner changed: a missing one reads its

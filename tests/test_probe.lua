@@ -356,6 +356,23 @@ eq(d:At(), 5, "the market scan waits for a real answer")
 d:Press("Stop")
 rawset(_G, "Auctionator", nil)
 
+-- The polish run's settings override (Codex P3 on #29): in memory only, the
+-- owner's own table swapped back at the end or at logout, and a second run
+-- never takes the override for the owner's choices.
+local own = { market = true, stack = "off" }
+rawset(_G, "GlassHouse", { db = { settings = { lines = own } } })
+check(T.polishOverride(), "polish: every line on")
+local over = GlassHouse.db.settings.lines
+check(over ~= own and over.vendor and over.stack == "always", "  in a table of its own")
+check(own.vendor == nil and own.stack == "off", "  the owner's table untouched")
+check(T.polishOverride(), "  a second run")
+WoW.fire("PLAYER_LOGOUT")
+check(GlassHouse.db.settings.lines == own, "  a stopped run: logout puts the owner's own table back, not the first override")
+check(not T.polishRestore(), "  and nothing is left to restore")
+T.polishOverride()
+check(T.polishRestore() and GlassHouse.db.settings.lines == own, "  the last step puts it back too")
+rawset(_G, "GlassHouse", nil)
+
 -- Nothing went to chat.
 for _, line in ipairs(newChat()) do check(not line:find("GlassHouseProbe", 1, true), "no probe line in chat: " .. line) end
 

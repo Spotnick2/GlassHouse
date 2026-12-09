@@ -125,9 +125,11 @@ Settings = {
 Kit.allowMethods({
     ["Button:SetupMenu"] = "DropdownButtonMixin:SetupMenu, Blizzard_Menu/DropdownButton.lua:237",
     ["Button:GenerateMenu"] = "DropdownButtonMixin:GenerateMenu, Blizzard_Menu/DropdownButton.lua:255",
+    ["Button:SetTooltip"] = "DropdownSelectionTextMixin:SetTooltip, Blizzard_Menu/MenuTemplates.lua:887",
 })
 WoW.templates.WowStyle1DropdownTemplate = function(w)
     function w:SetupMenu(generator) self._setupMenu = generator end
+    function w:SetTooltip(fn) self._tooltipFunc = fn end
     function w:GenerateMenu() self._generated = (self._generated or 0) + 1 end
 end
 
@@ -164,6 +166,70 @@ function WoW.auctionHouse()
     function ah:SetDisplayMode(mode) self.displayMode = mode end
     function ah:SetTitle(title) self.title = title end
     return ah
+end
+
+-- WowTestKit #145: on the client, SetOwner drops the tooltip's points unless
+-- the anchor is ANCHOR_PRESERVE (a preview anchored before it never showed in
+-- game, GlassHouse#28); the kit keeps them.
+do
+    local kitSetOwner = WoW.Methods.SetOwner
+    WoW.Methods.SetOwner = function(tt, owner, anchor, ...)
+        kitSetOwner(tt, owner, anchor, ...)
+        if anchor ~= "ANCHOR_PRESERVE" then WoW.Methods.ClearAllPoints(tt) end
+    end
+end
+
+-- WowTestKit #146: a tooltip's lines as the client's font strings, and
+-- OnTooltipCleared. A named tooltip's line n is the font string
+-- <name>TextLeft<n> (GameTooltipTemplate makes them; Blizzard's code reads them
+-- by that name), the first in GameTooltipHeaderText, the others in
+-- GameTooltipText. The next content reuses them with whatever font they were
+-- given: whether the client's AddLine resets it is unmeasured, and the stub
+-- keeps it, the worse case. ClearLines and SetOwner fire OnTooltipCleared, as
+-- the client does before new content (GameTooltip.xml clears its money frames
+-- there; read, not measured). CreateFont makes a font object; GameTooltipText
+-- and GameTooltipHeaderText are FrameXML's (12 and 14 here).
+local function fontObject(name, size)
+    local f = { _font = { "Fonts\\FRIZQT__.TTF", size, "" } }
+    function f:SetFont(file, sz, flags) self._font = { file, sz, flags }; return true end
+    function f:GetFont() return self._font[1], self._font[2], self._font[3] end
+    function f:GetName() return name end
+    if name then _G[name] = f end
+    return f
+end
+function CreateFont(name) return fontObject(name, 12) end
+GameTooltipText = fontObject("GameTooltipText", 12)
+GameTooltipHeaderText = fontObject("GameTooltipHeaderText", 14)
+do
+    local M = WoW.Methods
+    local kitAddLine, kitAddDoubleLine, kitClearLines, setOwner = M.AddLine, M.AddDoubleLine, M.ClearLines, M.SetOwner
+    local function lineFont(tt)
+        local name = tt:GetName()
+        if not name then return end
+        local n = M.NumLines(tt)
+        local key = name .. "TextLeft" .. n
+        if rawget(_G, key) == nil then
+            tt:CreateFontString(key, "ARTWORK"):SetFontObject(n == 1 and GameTooltipHeaderText or GameTooltipText)
+        end
+    end
+    local function cleared(tt)
+        local fn = tt._scripts and tt._scripts.OnTooltipCleared
+        if fn then fn(tt) end
+    end
+    M.AddLine = function(tt, ...) kitAddLine(tt, ...); lineFont(tt) end
+    M.AddDoubleLine = function(tt, ...) kitAddDoubleLine(tt, ...); lineFont(tt) end
+    M.ClearLines = function(tt) kitClearLines(tt); cleared(tt) end
+    M.SetOwner = function(tt, ...) setOwner(tt, ...); cleared(tt) end
+end
+
+-- Large numbers with the client's separator (Blizzard_SharedXML/FormattingUtil.lua:41,
+-- LARGE_NUMBER_SEPERATOR "," on an English client): 35801 -> "35,801".
+LARGE_NUMBER_SEPERATOR = ","
+function FormatLargeNumber(amount)
+    local s = tostring(amount)
+    local out = ""
+    for i = 4, #s, 3 do out = LARGE_NUMBER_SEPERATOR .. s:sub(-(i - 1), -(i - 3)) .. out end
+    return s:sub(1, (#s % 3 == 0) and 3 or (#s % 3)) .. out
 end
 
 -- LibStub reads as nil until another addon loads it (LibForeverRecipes comes that way).
