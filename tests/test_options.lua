@@ -64,6 +64,14 @@ eq(Options.preview:GetFrameStrata(), Options.panel:GetFrameStrata(), "  the prev
 eq(Options.note:GetText(), "Preview: Shift held. Prices are illustrative.", "  the note: which state, and illustrative")
 check(Options.preview:GetNumPoints() > 0, "  the preview is anchored once drawn (SetOwner drops earlier points, WowTestKit #145)")
 check(market.hint:GetText() == "Estimated from the lowest listed buyout prices.", "the market hint says listed buyouts, not sales")
+-- The small text readable at play scale (the UX re-review): a light grey, not
+-- Blizzard's disabled 0.5.
+local function hintGrey(fs)
+    local r, g, b = fs:GetTextColor()
+    return fs._fontTemplate == "GameFontHighlightSmall" and r == GH.HINT_GREY and g == r and b == r and r > 0.6
+end
+check(hintGrey(market.hint), "  in the hint grey, brighter than the disabled font")
+check(hintGrey(Options.note), "  the preview's note too")
 check(not text:find("Market value", 1, true), "  no market line while it's off")
 
 -- The switches sit under the master switch, indented; the details show on hover.

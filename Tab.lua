@@ -253,7 +253,10 @@ local function build()
     control.status:SetFontObject("GameFontHighlight")
     Tab.control = control
     Tab.lastText = text(frame, "GameFontHighlight", 20, -82, 720)
-    text(frame, "GameFontDisableSmall", 20, -102, 720):SetText("Keep the auction house open until the scan finishes.")
+    local keep = GH.HintText(frame, "OVERLAY")
+    keep:SetPoint("TOPLEFT", frame, "TOPLEFT", 20, -102)
+    keep:SetText("Keep the auction house open until the scan finishes.")
+    Tab.keepText = keep
     rule(20, -124, 20 + LEFT_W + 400, -125)
 
     -- Lower left: the figures.
@@ -275,8 +278,10 @@ local function build()
     options:SetText("Configure tooltips")
     options:SetScript("OnClick", function() GH.Options.Open() end)
     Tab.optionsButton = options
-    text(frame, "GameFontDisableSmall", RIGHT_X, -162):SetText(
-        "Example with your settings. Prices are illustrative.")
+    local caption = GH.HintText(frame, "OVERLAY")
+    caption:SetPoint("TOPLEFT", frame, "TOPLEFT", RIGHT_X, -162)
+    caption:SetText("Example with your settings. Prices are illustrative.")
+    Tab.caption = caption
     local holder = CreateFrame("Frame", nil, frame)
     holder:SetPoint("TOPLEFT", frame, "TOPLEFT", RIGHT_X, PREVIEW_Y)
     holder:SetPoint("RIGHT", frame, "RIGHT", -20, 0)

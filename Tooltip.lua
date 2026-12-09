@@ -45,6 +45,16 @@ function GH.Count(n)
     return f and f(n) or tostring(n)
 end
 
+-- The small explanatory text (hints, notes, captions): a small white font in a
+-- light grey. Blizzard's disabled grey (GameFontDisableSmall, 0.5) was too
+-- faint at play scale (the UX re-review).
+GH.HINT_GREY = 0.72
+function GH.HintText(parent, layer)
+    local fs = parent:CreateFontString(nil, layer or "ARTWORK", "GameFontHighlightSmall")
+    fs:SetTextColor(GH.HINT_GREY, GH.HINT_GREY, GH.HINT_GREY)
+    return fs
+end
+
 function GH.Ago(t)
     local s = math.max(0, GetServerTime() - t)
     if s < 60 then return "just now" end

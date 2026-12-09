@@ -90,6 +90,11 @@ Tab.Refresh()
 eq(Tab.ruleDepth, -Tab.rows.noLink.y + 14, "  or to the left column's last row when that's lower")
 Tab.rows.noLink.label:Hide()
 eq(Tab.rows.scans.label:GetText(), "Contributing scans", "the scans row reads Contributing scans")
+for _, fs in ipairs({ Tab.caption, Tab.keepText }) do
+    local r = fs:GetTextColor()
+    check(fs._fontTemplate == "GameFontHighlightSmall" and r == GH.HINT_GREY,
+        "  '" .. fs:GetText() .. "' in the hint grey (the UX re-review)")
+end
 GameTooltip:Hide()
 Tab.rows.scans.hover._scripts.OnEnter(Tab.rows.scans.hover)
 check(GameTooltip:IsShown() and table.concat(GameTooltip._lines or {}, " "):find("keeps the price from the last scan", 1, true),

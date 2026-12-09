@@ -61,7 +61,7 @@ local function check(parent, x, y, label, hint, get, set)
     cb:SetMotionScriptsWhileDisabled(true)   -- the details show while greyed too
     cb.get = get
     if hint then
-        local h = parent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        local h = GH.HintText(parent)
         h:SetPoint("TOPLEFT", cb, "BOTTOMLEFT", 28, 3)
         h:SetPoint("RIGHT", parent, "RIGHT", -4, 0)
         h:SetJustifyH("LEFT")
@@ -230,7 +230,7 @@ local function build()
     previewHolder:SetHeight(1)
     preview = CreateFrame("GameTooltip", "GlassHouseOptionsPreview", panel, "GameTooltipTemplate")
     Options.preview = preview
-    local note = right:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    local note = GH.HintText(right)
     note:SetPoint("TOPLEFT", preview, "BOTTOMLEFT", 0, -8)
     note:SetPoint("RIGHT", right, "RIGHT", 0, 0)
     note:SetJustifyH("LEFT")
