@@ -1,13 +1,19 @@
 -- Options.lua: Glass House's page under Options -> AddOns (the owner chose it
--- over a window of our own, 2026-12-09). The tooltip's lines on the left, in a
--- scroll frame so a longer list never overflows the page; on the right a
--- preview drawn by Tooltip.Render, the real tooltip's own function, with
--- example values, so every line shows before any scan.
+-- over a window of our own, 2026-12-09). The switches on the left, in a scroll
+-- frame so a longer list never overflows the page; on the right a preview
+-- drawn by Tooltip.Render, the real tooltip's own function, with example
+-- values (Tooltip.Preview), so every line shows before any scan.
 --
 -- Blizzard's widgets only (123's Options.lua and AltStable's options page are
 -- the proven Forever patterns): UICheckButtonTemplate, the WowStyle1 dropdown
 -- (Blizzard_Menu, as the auction house's sell frame uses it),
 -- UIPanelScrollFrameTemplate with its bar hidden while the page fits.
+--
+-- Layout (the owner's UX review, 2026-12-09): the master switch, then the
+-- "Pricing" and "Extra information" switches indented under it, each with a
+-- one-line hint and its details on hover; the preview with a Normal / Shift
+-- held toggle (the preview's only: the stack setting is untouched) and its
+-- note right under it; a dark backing so the world doesn't show through.
 
 local ADDON = ...
 GlassHouse = GlassHouse or {}
@@ -16,21 +22,15 @@ local GH = GlassHouse
 local Options = {}
 GH.Options = Options
 
-local PAD, ROW, HINT = 16, 28, 14
+local PAD, ROW, HINT, INDENT = 16, 26, 14, 20
 local STACK_MODES = { { "off", "Never" }, { "shift", "With Shift" }, { "always", "Always" } }
 
--- The preview's figures: every line shows, whatever the auction house holds.
-local function example()
-    return {
-        copper = 123400, seenAt = GetServerTime() - 3 * 3600, exact = true, variant = false, stack = 20,
-        market = 131000, q = 212, a = 14, vendor = 125000,
-        craft = GH.Tooltip.Recipes() and { cost = 80200 } or nil,
-    }
-end
-
-local panel, preview, controls
+local panel, preview, controls, previewHolder
 
 local function lines() return GH.db.settings.lines end
+
+-- The preview's Shift: held by default, so every line shows. Not saved.
+Options.previewShift = true
 
 -- A line's switch keeps only a change from its default (Tooltip.DEFAULTS).
 local function setLine(name, value)
@@ -38,20 +38,31 @@ local function setLine(name, value)
     Options.Refresh()
 end
 
-local function check(parent, y, label, hint, get, set)
+-- A switch's details, on hover.
+local function details(widget, title, text)
+    widget:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(title, 1, 1, 1)
+        GameTooltip:AddLine(text, nil, nil, nil, true)
+        GameTooltip:Show()
+    end)
+    widget:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+local function check(parent, x, y, label, hint, get, set)
     local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
-    cb:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y)
+    cb:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
     cb:SetSize(24, 24)
     local text = cb:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
     text:SetPoint("LEFT", cb, "RIGHT", 4, 0)
     text:SetText(label)
     cb.label = text
     cb:SetScript("OnClick", function(self) set(self:GetChecked() and true or false) end)
+    cb:SetMotionScriptsWhileDisabled(true)   -- the details show while greyed too
     cb.get = get
-    local h
     if hint then
-        h = parent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-        h:SetPoint("TOPLEFT", cb, "BOTTOMLEFT", 28, 2)
+        local h = parent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        h:SetPoint("TOPLEFT", cb, "BOTTOMLEFT", 28, 3)
         h:SetPoint("RIGHT", parent, "RIGHT", -4, 0)
         h:SetJustifyH("LEFT")
         h:SetText(hint)
@@ -61,8 +72,43 @@ local function check(parent, y, label, hint, get, set)
     return cb, y - ROW - (hint and HINT or 0)
 end
 
+local function header(parent, y, text)
+    local h = parent:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    h:SetPoint("TOPLEFT", parent, "TOPLEFT", INDENT, y)
+    h:SetText(text)
+    local rule = parent:CreateTexture(nil, "ARTWORK")
+    rule:SetColorTexture(1, 0.82, 0, 0.25)
+    rule:SetHeight(1)
+    rule:SetPoint("LEFT", h, "RIGHT", 8, 0)
+    rule:SetPoint("RIGHT", parent, "RIGHT", -8, 0)
+    return y - 22
+end
+
+-- What each line is, on hover: the calculation behind the short label.
+local CRAFT_HINT = "Per item made, with the profit after the AH's cut."
+local DETAILS = {
+    lowest = { "Lowest buyout", "The cheapest buyout per item in the last scan that saw it. A variant "
+        .. "(\"of the Bear\") with no price of its own shows its item's cheapest, marked \"any variant\"." },
+    market = { "Market value", "The average buyout of the cheapest 15 % of the quantity listed, so one "
+        .. "cheap auction can't skew it. Over 163x the lowest it reads \"over 163x the lowest\"." },
+    quantity = { "Available quantity", "How many are listed with a buyout in the last scan, in how many auctions." },
+    craft = { "Crafting cost and profit", "From the cheapest recipe that makes it: its reagents at their lowest "
+        .. "buyouts, divided by how many it makes. The profit is the lowest buyout after the auction house's "
+        .. "5 % cut, minus that cost. With a reagent unpriced, the cost is a lower bound and no profit shows. "
+        .. "Needs LibForeverRecipes r5, which another addon loads." },
+    vendor = { "Vendoring pays more", "Shows the vendor price when a vendor pays more than the lowest buyout "
+        .. "after the auction house's 5 % cut. Otherwise the client's own sell price is enough." },
+    stack = { "Stack price", "The lowest buyout times a full stack: never, while Shift is held, or always." },
+}
+
 local function build()
     controls = {}
+    Options.controls = controls
+    -- A dark backing behind our page only, so the world doesn't show through.
+    local backing = panel:CreateTexture(nil, "BACKGROUND")
+    backing:SetAllPoints(panel)
+    backing:SetColorTexture(0, 0, 0, 0.55)
+
     local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", PAD, -PAD)
     title:SetText("Glass House")
@@ -75,72 +121,105 @@ local function build()
     scroll:SetPoint("TOPLEFT", panel, "TOPLEFT", PAD, -PAD - 32)
     scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOM", -26, PAD)   -- room for the bar
     scroll.scrollBarHideable = true
-    scroll:HookScript("OnShow", function(self)
+    -- The range is measured once the frames have their size: at the first
+    -- show the page's height was there before the scroll frame's, and the bar
+    -- stayed with nothing to scroll (the owner's screenshot, 2026-12-09).
+    local function measure()
         local onRange = rawget(_G, "ScrollFrame_OnScrollRangeChanged")
-        if onRange then onRange(self) end
+        if onRange then onRange(scroll) end
+    end
+    Options.measure = measure
+    scroll:HookScript("OnShow", function()
+        measure()
+        C_Timer.After(0, measure)
     end)
     local page = CreateFrame("Frame", nil, scroll)
     page:SetSize(1, 1)
     scroll:SetScrollChild(page)
     scroll:SetScript("OnSizeChanged", function(_, w)
         if w and w > 0 then page:SetWidth(w) end
+        measure()
     end)
     Options.scroll, Options.page = scroll, page
 
     local y = 0
-    local header = page:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    header:SetPoint("TOPLEFT", 0, y)
-    header:SetText("Item tooltips")
-    y = y - 22
-
-    controls.master, y = check(page, y, "Prices on item tooltips", nil,
+    controls.master, y = check(page, 0, y, "Show auction prices on item tooltips", nil,
         function() return GH.db.settings.tooltip end,
         function(v) GH.db.settings.tooltip = v; Options.Refresh() end)
     controls.master.isMaster = true
+    details(controls.master, "Show auction prices", "Glass House's lines on every item tooltip: bags, links, "
+        .. "vendors and the auction house. Turning it off keeps the choices below.")
+    y = y - 6
+
     local function lineCheck(name, label, hint)
         local cb
-        cb, y = check(page, y, label, hint, function() return lines()[name] == true end,
+        cb, y = check(page, INDENT, y, label, hint, function() return lines()[name] == true end,
             function(v) setLine(name, v) end)
         cb.line = name
+        details(cb, DETAILS[name][1], DETAILS[name][2])
         return cb
     end
-    lineCheck("lowest", "Lowest price, with its age", "The cheapest buyout per item, and when it was seen.")
+
+    y = header(page, y, "Pricing")
+    lineCheck("lowest", "Lowest buyout", "The cheapest buyout, per item.")
+    lineCheck("market", "Market value", "What it usually sells for.")
+    lineCheck("quantity", "Available quantity", "How many are listed, in how many auctions.")
 
     -- The stack price: a dropdown of three.
     local stackText = page:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    stackText:SetPoint("TOPLEFT", page, "TOPLEFT", 28, y - 6)
-    stackText:SetText("Price of a full stack")
+    stackText:SetPoint("TOPLEFT", page, "TOPLEFT", INDENT + 6, y - 6)
+    stackText:SetText("Stack price")
     local dd = CreateFrame("DropdownButton", nil, page, "WowStyle1DropdownTemplate")
     dd:SetPoint("LEFT", stackText, "RIGHT", 10, 0)
-    dd:SetWidth(120)
+    dd:SetWidth(130)
     dd:SetupMenu(function(_, root)
         for _, m in ipairs(STACK_MODES) do
             root:CreateRadio(m[2], function() return lines().stack == m[1] end, function() setLine("stack", m[1]) end)
         end
     end)
+    details(dd, DETAILS.stack[1], DETAILS.stack[2])
     controls.stack, controls.stackText = dd, stackText
-    y = y - ROW - 6
+    y = y - ROW - 14
 
-    lineCheck("market", "Market value", "The average price of the cheapest 15 % listed: one cheap auction can't skew it.")
-    lineCheck("quantity", "Quantity and auctions", "How many are listed with a buyout, in how many auctions.")
-    controls.craft = lineCheck("craft", "Craft cost and profit",
-        "Per item made, from the cheapest recipe; the profit after the auction house's cut.")
-    lineCheck("vendor", "Vendor price, when it pays more", "Only when a vendor pays more than the auction house after its cut.")
+    y = header(page, y, "Extra information")
+    controls.craft = lineCheck("craft", "Crafting cost and profit", CRAFT_HINT)
+    lineCheck("vendor", "Highlight when vendoring pays more", "When a vendor pays more than the AH after its cut.")
 
     page:SetHeight(-y + 8)
 
-    -- The preview, on the right.
+    -- The preview, on the right: its own column, which it never leaves.
     local right = CreateFrame("Frame", nil, panel)
     right:SetPoint("TOPLEFT", panel, "TOP", 0, -PAD - 32)
     right:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -PAD, PAD)
+    Options.right = right
     local ph = right:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     ph:SetPoint("TOPLEFT", 0, 0)
     ph:SetText("Preview")
-    Options.right = right
+
+    -- Normal / Shift held: the preview's own state, never the setting.
+    local function toggle(label, shift, anchor)
+        local b = CreateFrame("Button", nil, right, "UIPanelButtonTemplate")
+        b:SetSize(96, 22)
+        if anchor then b:SetPoint("LEFT", anchor, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", right, "TOPLEFT", 0, -22) end
+        b:SetText(label)
+        b:SetScript("OnClick", function()
+            Options.previewShift = shift
+            Options.Refresh()
+        end)
+        b.shift = shift
+        return b
+    end
+    controls.normal = toggle("Normal", false)
+    controls.shift = toggle("Shift held", true, controls.normal)
+
+    previewHolder = CreateFrame("Frame", nil, right)
+    previewHolder:SetPoint("TOPLEFT", right, "TOPLEFT", 0, -54)
+    previewHolder:SetPoint("RIGHT", right, "RIGHT", 0, 0)
+    previewHolder:SetHeight(1)
     preview = CreateFrame("GameTooltip", "GlassHouseOptionsPreview", panel, "GameTooltipTemplate")
     Options.preview = preview
     local note = right:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    note:SetPoint("BOTTOMLEFT", right, "BOTTOMLEFT", 0, 0)
+    note:SetPoint("TOPLEFT", preview, "BOTTOMLEFT", 0, -8)
     note:SetPoint("RIGHT", right, "RIGHT", 0, 0)
     note:SetJustifyH("LEFT")
     Options.note = note
@@ -155,13 +234,13 @@ function Options.Refresh()
     local recipes, why = GH.Tooltip.Recipes()
     for _, cb in ipairs(controls) do
         cb:SetChecked(cb.get() and true or false)
+        -- Greyed, never cleared: the choices come back with the master switch.
         local enabled = cb.isMaster or (on and (cb ~= controls.craft or recipes ~= nil))
         cb:SetEnabled(enabled)
         cb.label:SetFontObject(enabled and "GameFontHighlight" or "GameFontDisable")
     end
     if controls.craft.hint then
-        controls.craft.hint:SetText(recipes and "Per item made, from the cheapest recipe; the profit after the auction house's cut."
-            or ("Off: " .. why .. "."))
+        controls.craft.hint:SetText(recipes and CRAFT_HINT or ("Off: " .. why .. "."))
     end
     controls.stack:SetEnabled(on)
     -- Its text follows the selected radio; regenerate it after a change from
@@ -169,18 +248,21 @@ function Options.Refresh()
     controls.stack:GenerateMenu()
     controls.stackText:SetFontObject(on and "GameFontHighlight" or "GameFontDisable")
 
-    preview:SetOwner(panel, "ANCHOR_NONE")
-    preview:ClearAllPoints()
-    preview:SetPoint("TOPLEFT", Options.right, "TOPLEFT", 0, -22)
-    preview:ClearLines()
-    preview:AddLine("Example item", 1, 1, 1)
-    if on then
-        GH.Tooltip.Render(preview, example(), lines(), true)
-    else
-        preview:AddLine("Prices on tooltips are off.", 0.6, 0.6, 0.6)
+    -- The toggle: the selected one lit.
+    for _, b in ipairs({ controls.normal, controls.shift }) do
+        if b.shift == Options.previewShift then b:LockHighlight() else b:UnlockHighlight() end
     end
-    preview:Show()
-    Options.note:SetText(on and lines().stack == "shift" and "The stack line shows while Shift is held." or "")
+
+    preview:ClearAllPoints()
+    preview:SetPoint("TOPLEFT", previewHolder, "TOPLEFT", 0, 0)
+    GH.Tooltip.Preview(preview, panel, Options.previewShift, Options.right:GetWidth())
+
+    local note = Options.previewShift and "Showing the tooltip with Shift held." or "Showing the tooltip without Shift."
+    if on and lines().stack == "shift" then
+        note = note .. " The stack price shows while Shift is held."
+    end
+    Options.note:SetText(note .. " Illustrative prices.")
+    if GH.Tab then GH.Tab.Refresh() end
 end
 
 -- Once, at login: the page and its category.
@@ -202,6 +284,8 @@ function Options.Initialize()
             build()
         end
         Options.Refresh()
+        -- Again once the page is laid out: the preview fits its column's width.
+        C_Timer.After(0, Options.Refresh)
     end)
     Options.panel = panel
     if Settings and Settings.RegisterCanvasLayoutCategory then

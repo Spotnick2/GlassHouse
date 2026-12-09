@@ -87,17 +87,19 @@ local function tip(data)
 end
 WoW.epoch = T + 2 + 3 * 3600   -- the cloth's newest batch, 3 h ago
 local left, right = tip({ id = CLOTH })
-eq(left[1], "Auction (3 h ago)", "the tooltip's price line and its age")
+eq(left[1], "Lowest buyout · each", "the tooltip's price line")
+eq(left[#left], "Seen 3 h ago", "  its age in the footer")
 eq(right[1], "0g 0s 97c", "  with the price")
 WoW.shift = true
 left, right = tip({ id = CLOTH })
-eq(left[2], "  a stack of 20", "with Shift, a full stack")
+eq(left[2], "Stack of 20", "with Shift, a full stack")
 eq(right[2], "0g 19s 40c", "  priced")
 left = tip({ id = SWORD })
-eq(#left, 1, "  not for an item that doesn't stack")
+eq(#left, 2, "  not for an item that doesn't stack (its price and the footer)")
 WoW.shift = false
 left = tip({ id = SWORD, hyperlink = WoW.link(SWORD, { 12905 }) })
-eq(left[1], "Auction, any variant (4 h ago)", "a variant never seen shows the cheapest, marked")
+eq(left[1], "Lowest buyout · any variant", "a variant never seen shows the cheapest, marked")
+eq(left[2], "Seen 4 h ago", "  with its age")
 WoW.guidLinks = { ["Item-1"] = WoW.link(SWORD, { 12718 }) }
 local _, r = tip({ id = SWORD, guid = "Item-1" })
 eq(r[1], "5g 0s 0c", "an item's GUID gives its own variant's price")
@@ -108,7 +110,7 @@ left = tip({ id = CLOTH })
 eq(#left, 0, "no line with tooltips turned off")
 SlashCmdList.GLASSHOUSE("tooltip")
 left = tip({ id = CLOTH })
-eq(#left, 1, "  and back on")
+eq(#left, 2, "  and back on")
 
 -- The ages.
 eq(GH.Ago(GetServerTime() - 10), "just now", "seconds: just now")

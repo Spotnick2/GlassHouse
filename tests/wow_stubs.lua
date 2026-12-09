@@ -166,6 +166,16 @@ function WoW.auctionHouse()
     return ah
 end
 
+-- Large numbers with the client's separator (Blizzard_SharedXML/FormattingUtil.lua:41,
+-- LARGE_NUMBER_SEPERATOR "," on an English client): 35801 -> "35,801".
+LARGE_NUMBER_SEPERATOR = ","
+function FormatLargeNumber(amount)
+    local s = tostring(amount)
+    local out = ""
+    for i = 4, #s, 3 do out = LARGE_NUMBER_SEPERATOR .. s:sub(-(i - 1), -(i - 3)) .. out end
+    return s:sub(1, (#s % 3 == 0) and 3 or (#s % 3)) .. out
+end
+
 -- LibStub reads as nil until another addon loads it (LibForeverRecipes comes that way).
 Kit.strict({ GlassHouse = true, GlassHouseDB = true, GlassHouseProbeDB = true, Auctionator = true,
     AuctionHouseFrame = true, LibStub = true })

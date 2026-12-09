@@ -237,13 +237,22 @@ and it handles Forever's `WOW_PROJECT_CAMELOT`) is in the repo, in `Libs/LibAHTa
 2ddbec5, with LibStub in `Libs/LibStub`. It isn't a `.pkgmeta` external: its repo has no tags,
 and a `commit:` pin builds no file on CurseForge. Glass House calls
 `CreateTab("GlassHouse", frame, "Glass House")` at the first `AUCTION_HOUSE_SHOW`. LibStub shares
-a copy another addon already loaded. The tab holds:
-- the scan: a large button, the bar, Cancel (the same control as the small one, built by
-  `Scan.NewControl`), and the last scan's summary: when, prices saved for this market, then this
-  account's own last scan in that market (auctions read, items, prices updated, time taken, gear
-  rows without a link);
-- an Options button to the options page. Settings has no panel area, so it opens over the auction
-  house without closing it, and a scan keeps running (UIParentPanelManager.lua:890);
+a copy another addon already loaded. The tab (laid out after the owner's UX review, 2026-12-09)
+holds:
+- "Auction prices": the "Scan auction house" button, with its status beside it in one stable
+  place (ready in green, the countdown greyed, progress, the outcome or a refusal), the bar and
+  Cancel (the same control as the small one, built by `Scan.NewControl`);
+- one line with the last scan, once: "Last scanned 3 h ago, at 01:01 · Horde, PvE" (the clock
+  time only within a day), "No scan yet", or "Saving the scan now"; then the one instruction,
+  "Keep the auction house open until the scan finishes.";
+- below a rule, on the left, the figures, counts with the client's thousands separator
+  (`FormatLargeNumber`): the prices saved for this market (items and variants, the scans they
+  come from), then this account's own last scan in that market (auctions read, items, prices
+  updated, duration, gear rows without a link), shown only when that scan is the newest batch;
+- on the right, an example item tooltip drawn by `Tooltip.Preview` with the saved settings
+  (without Shift), and "Configure tooltips" under it, which opens the options page. Settings has
+  no panel area, so it opens over the auction house without closing it, and a scan keeps running
+  (UIParentPanelManager.lua:890). A change there redraws the tab's example;
 - later, sync and guild status (M3, M5).
 
 The small button by the gold stays, hidden while the tab shows (the same control twice on one
@@ -253,23 +262,38 @@ screen).
 2026-12-09, over the LibGlass window this plan first had): Blizzard's own widgets, no LibGlass to
 embed, one UI to keep. It opens from the tab and from `/gh options`. The settings column is a scroll
 frame whose bar shows only when the page doesn't fit (the owner: "we always have overflow
-issues"). Its tooltip page follows AltStable's "Item tooltips"
+issues"); its range is measured again once the page is laid out, since the first show measured
+it before the frames had their size. A dark backing sits behind our page only. Its tooltip page
+follows AltStable's "Item tooltips"
 page (`SheetUI.lua` #304/#403): switches on the left, and on the right a **preview drawn by the
-same function as the real tooltip**, `Tooltip.Render(tooltip, item, settings, values)`. The
-preview passes fixed example values, so every line shows even with no prices saved. The settings
-are `GH.db.settings.lines`:
+same function as the real tooltip**, `Tooltip.Render(tooltip, values, lines, shift)`, through
+`Tooltip.Preview`, which scales the preview down when it is wider than its column. The preview
+passes fixed example values (`Tooltip.Example`, consistent: the stack is 20 x the lowest, the
+profit the lowest after the 5 % cut minus the craft cost, the vendor price beats the lowest after
+the cut), so every line shows even with no prices saved. A Normal / Shift held toggle shows the
+preview either way without changing the stack setting; the note under the preview says which,
+and that the prices are illustrative.
 
-| Line | Default | Example |
+The switches: "Show auction prices on item tooltips" (the master switch), then indented under it
+"Pricing" (lowest buyout, market value, available quantity, the stack price dropdown) and "Extra
+information" (crafting cost and profit; highlight when vendoring pays more). Each has a one-line
+hint and its details on hover. With the master switch off the rest are greyed, never cleared.
+The settings are `GH.db.settings.lines`:
+
+| Line | Default | Tooltip row |
 |---|---|---|
-| Lowest price, with its age | on | `Auction (3 h ago)  12g 34s` |
-| Stack price | with Shift (off / Shift / always) | `  a stack of 20  246g 80s` |
-| Market value | off | `Market value  13g 10s` |
-| Quantity and auctions | off | `212 with a buyout in 14 auctions` |
-| Craft cost and profit | off | `Craft cost 8g 02s · profit 3g 70s` |
-| AH vs vendor | off | `Vendor 1g 50s (more than the AH's 1g 20s after the cut)` |
+| Lowest buyout | on | `Lowest buyout · each      12g 34s` |
+| Stack price | with Shift (off / Shift / always) | `Stack of 20      246g 80s` |
+| Market value | off | `Market value      13g 10s` |
+| Available quantity | off | `Available      212 in 14 auctions` |
+| Crafting cost and profit | off | `Craft cost · each      8g 2s`, then `Profit after AH cut      3g 70s 30c` (green; a loss in red) |
+| Vendoring pays more | off | `Vendor price      12g 50s`, `Vendoring pays more`, then `AH after cut      11g 72s 30c` |
 
-The off defaults are the owner's ("we'll readjust after usage"). The last scan's time shows a
-day when it isn't today: "yesterday 18:52", "Mon 18:52".
+Labels left, values right-aligned, no width cap and no wrapped sentence. A variant's link without
+its own price says "· any variant" on its price, and the market rows always do for a variant's
+link (they are the item's). The figures' age is a muted footer: "Seen 3 h ago", or "Seen just
+now, market 2 h ago" when the price and the market figures come from different scans. The off
+defaults are the owner's ("we'll readjust after usage").
 
 **Market stats: computed during the read, base item keys only.**
 - **Quantity Q and auctions A:** streamed per base key into one staging number,

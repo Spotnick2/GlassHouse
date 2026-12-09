@@ -37,15 +37,55 @@ check(Tab.frame:IsVisible(), "clicking the tab shows its frame")
 eq(ah.title, "Glass House", "  the window's title says Glass House")
 check(tabButton._selected, "  its tab is selected")
 check(not small:IsShown(), "  the small button is hidden while the tab shows")
-eq(Tab.control:GetText(), "Full scan", "the tab's large button reads Full scan")
+eq(Tab.control:GetText(), "Scan auction house", "the tab's large button reads Scan auction house")
+local r, g = Tab.control.status:GetTextColor()
+check(Tab.control.status:GetText():find("Ready", 1, true) and g > 0.9 and r < 0.6, "  its status beside it: ready, in green")
 
 -- The summary: before any scan.
 local s = Tab.Summary()
 eq(s.when, "never", "before any scan the last full scan is never")
-check(s.prices:find("0, from 0 scans (Horde, PvE)", 1, true), "  no prices, for this market: " .. tostring(s.prices))
+eq(s.last, "No scan yet · Horde, PvE", "  the top line says so, with the market")
+check(s.prices == "0" and s.scans == "0", "  no prices for this market")
 eq(s.auctions, nil, "  no scan figures yet")
 check(not Tab.rows.auctions.label:IsShown() and not Tab.rows.auctions.value:IsShown(), "  their rows hidden")
-eq(Tab.rows.when.value:GetText(), "never", "  the drawn row says never")
+check(not Tab.lastHeader:IsShown(), "  and their heading")
+eq(Tab.lastText:GetText(), "No scan yet · Horde, PvE", "  the drawn top line")
+check(Tab.rows.when == nil, "the last scan's time shows once, at the top: no row repeats it")
+
+-- The example tooltip: with the saved settings, without Shift, and the way to them.
+local function tipText(tip)
+    local out = {}
+    for i = 1, tip:NumLines() do
+        local l, rr = (tip._lines or {})[i] or "", (tip._linesRight or {})[i]
+        out[#out + 1] = rr and (l .. " = " .. rr) or l
+    end
+    return table.concat(out, " | ")
+end
+check(Tab.preview:IsShown() and tipText(Tab.preview):find("Lowest buyout · each = " .. GH.Money(123400), 1, true),
+    "the tab shows an example tooltip")
+check(not tipText(Tab.preview):find("Stack of", 1, true), "  without Shift: the stack line (With Shift) not there")
+eq(Tab.optionsButton:GetText(), "Configure tooltips", "  and a Configure tooltips button")
+Tab.preview:SetFrameStrata("TOOLTIP")       -- GameTooltipTemplate's own strata
+Tab.Refresh()
+eq(Tab.preview:GetFrameStrata(), Tab.frame:GetFrameStrata(), "  the example in the tab's strata, under the Settings window")
+GH.db.settings.lines.market = true
+GH.Options.Refresh()                 -- not built yet: does nothing
+Tab.Refresh()
+check(tipText(Tab.preview):find("Market value", 1, true), "  a settings change redraws it")
+GH.db.settings.lines.market = nil
+Tab.Refresh()
+-- A switch on the options page, opened from the tab, redraws the tab's example.
+GH.Options.panel:Show()
+local quantity
+for _, w in ipairs(WoW.frames) do
+    if w.label and w.label.GetText and w.label:GetText() == "Available quantity" then quantity = w end
+end
+quantity:SetChecked(true)
+quantity._scripts.OnClick(quantity)
+check(tipText(Tab.preview):find("Available = 212 in 14 auctions", 1, true), "  so does a switch on the options page")
+quantity:SetChecked(false)
+quantity._scripts.OnClick(quantity)
+GH.Options.panel:Hide()
 
 -- A scan from the tab's button: both controls follow it, then the summary.
 WoW.ah.rows = {
@@ -66,7 +106,7 @@ local guard = 0
 while Scan.Phase() ~= "saving" and guard < 50 do WoW.tick(); guard = guard + 1 end
 eq(Scan.Phase(), "saving", "the scan reaches its save")
 Scan.UpdateUI()
-eq(Tab.rows.when.value:GetText(), "saving now", "  meanwhile the last full scan reads saving now, not its batch's time")
+eq(Tab.lastText:GetText(), "Saving the scan now · Horde, PvE", "  meanwhile the top line reads saving, not its batch's time")
 for _ = 1, 20 do WoW.tick() end
 eq(Scan.Phase(), "idle", "read and saved")
 Scan.UpdateUI()
@@ -74,11 +114,12 @@ check(not Tab.control:IsEnabled() and Tab.control:GetText() == Scan.Clock(Scan.W
     "  then the tab's button counts down, greyed")
 
 s = Tab.Summary()
-eq(s.when, "just now (" .. date("%H:%M", GetServerTime()) .. ")", "the summary: the last full scan, just now")
-check(s.prices:find("from 1 scan (Horde, PvE)", 1, true), "  the prices saved, from one scan: " .. s.prices)
+eq(s.when, "just now, at " .. date("%H:%M", GetServerTime()), "the summary: the last full scan, just now, its clock time")
+eq(s.last, "Last scanned just now, at " .. date("%H:%M", GetServerTime()) .. " · Horde, PvE", "  the top line")
+check(s.prices ~= "0" and s.scans == "1", "  the prices saved, from one scan: " .. s.prices)
 eq(s.auctions, "4", "  the auctions read")
 eq(s.updated, "3 (3 new)", "  the prices updated")
-eq(s.noLink, "1: they count for their item only", "  the gear without a link")
+eq(s.noLink, "1", "  the gear without a link")
 check(s.took:find(" s$"), "  how long it took")
 
 -- What the frame shows: the drawn rows follow the summary once a scan is saved.
@@ -88,12 +129,17 @@ local function shown(key)
 end
 eq(shown("auctions"), "4", "the tab shows the auctions read after the scan")
 eq(shown("noLink"), s.noLink, "  and the gear row, since some came without a link")
+check(Tab.lastHeader:IsVisible(), "  under its heading")
+-- Large counts with the client's separator.
+GH.db.scanReport.rows = 35801
+eq(Tab.Summary().auctions, "35,801", "large counts with the client's thousands separator")
+GH.db.scanReport.rows = 4
 
 -- The age moves while the tab stays open (Codex on #27).
 WoW.epoch = WoW.epoch + 15 * 60
 Scan.UpdateUI()
-check(Tab.rows.when.value:GetText():find("^15 min ago"), "the last scan's age moves while the tab stays open: "
-    .. Tab.rows.when.value:GetText())
+check(Tab.lastText:GetText():find("^Last scanned 15 min ago, at"), "the last scan's age moves while the tab stays open: "
+    .. Tab.lastText:GetText())
 eq(shown("auctions"), "4", "  its figures stay")
 
 -- Another market's report isn't shown as this one's.
@@ -134,8 +180,8 @@ WoW.profileStep = 0.01
 GH._test.resetScan()                  -- the reload: a fresh scan state, the saved data kept
 eq(GH.db.scanReport, before, "  the logout wrote no new report")
 s = Tab.Summary()
-eq(s.when, "just now (" .. date("%H:%M", GetServerTime()) .. ")", "  the last full scan is the new batch")
-check(s.prices:find("from 2 scans", 1, true), "  both scans' prices count: " .. s.prices)
+eq(s.when, "just now, at " .. date("%H:%M", GetServerTime()), "  the last full scan is the new batch")
+eq(s.scans, "2", "  both scans' prices count")
 eq(s.auctions, nil, "  the older scan's figures aren't shown as the new one's")
 eq(s.updated, nil, "  nor its prices updated")
 
