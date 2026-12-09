@@ -350,4 +350,15 @@ WoW.profileStep = 0.01
 WoW.fire("AUCTION_HOUSE_CLOSED")
 for _ = 1, 3 do WoW.tick() end
 
+-- /gh price with a name says what it takes (the owner typed "Linen Cloth").
+newChat()
+SlashCmdList.GLASSHOUSE("price Linen Cloth")
+local said = table.concat(newChat(), " | ")
+check(said:find("takes an item link", 1, true) and not said:find("no price for", 1, true),
+    "/gh price with a name explains it takes a link or an itemID")
+newChat()
+SlashCmdList.GLASSHOUSE("price 999999")
+said = table.concat(newChat(), " | ")
+check(said:find("no price for 999999", 1, true), "  an itemID never seen: no price")
+
 done("test_scan")

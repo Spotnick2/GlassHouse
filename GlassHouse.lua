@@ -70,7 +70,13 @@ local function price(arg)
     local item = tonumber(arg) or (arg ~= "" and arg) or nil
     if not item then return say("/gh price <item link or itemID>") end
     local copper, seenAt, exact, source = GH.API.GetPrice(item)
-    if not copper then return say("no price for " .. arg .. ".") end
+    if not copper then
+        -- A name isn't looked up: only a link or an itemID (the owner typed "Linen Cloth").
+        if not tonumber(arg) and not arg:find("item:", 1, true) then
+            return say("/gh price takes an item link (shift-click the item) or an itemID, such as /gh price 2589.")
+        end
+        return say("no price for " .. arg .. ".")
+    end
     say(string.format("%s: %s, seen %s%s (%s)", arg, GH.Money(copper), GH.Ago(seenAt),
         exact and "" or ", the cheapest variant", source))
     local market, q, a = GH.API.GetMarket(item)
