@@ -1071,6 +1071,94 @@ Probe:Steps("preview3", {
 })
 
 --------------------------------------------------------------------------------
+-- #28 round 3: the UX re-review's changes on the live client. Half-height gaps
+-- between the tooltip's groups (a blank line in a small font, given back on
+-- OnTooltipCleared / OnHide): does a real gear tooltip stay comfortable, and
+-- does the small font ever stay on another tooltip's line? Every Glass House
+-- line is turned on for the run and the owner's settings put back at the end.
+--------------------------------------------------------------------------------
+
+local function gameTooltipLines()
+    local out, n = {}, 0
+    local ok, count = pcall(GameTooltip.NumLines, GameTooltip)
+    count = ok and num(count) or 0
+    for i = 1, math.max(count, 30) do
+        local fs = global("GameTooltipTextLeft" .. i)
+        if fs then
+            local okF, font = pcall(fs.GetFontObject, fs)
+            local okT, text = pcall(fs.GetText, fs)
+            out[i] = { text = okT and plain(text) or nil, gap = okF and font ~= nil and font == global("GlassHouseTooltipGap") }
+            n = i
+        end
+    end
+    return out, n, count
+end
+local function hasOurLine(lines)
+    for _, l in pairs(lines) do
+        if type(l.text) == "string" and l.text:find("Lowest buyout", 1, true) then return true end
+    end
+    return false
+end
+
+Probe:Steps("polish", {
+    title = "#28 round 3: half gaps, the button under the example, a real gear tooltip",
+    { text = "Type /reload, so the auction house tab is built fresh.", reload = true },
+    { text = "Watching Glass House's previews.", auto = true, run = function()
+            DB.preview = {}
+            return hookPreview() and "watching" or "Glass House isn't loaded"
+        end },
+    { text = "Open the auction house and click the Glass House tab.", screenshot = "tab", wait = function()
+            if tabRecords() >= 1 then return true end
+            return false, "waiting for the tab"
+        end },
+    { text = "Does the example show, with Configure tooltips just under it and the gold rule ending near it?", ask = true },
+    { text = "Turning every Glass House tooltip line on for this run (yours come back at the end).", auto = true, run = function()
+            local GH = global("GlassHouse")
+            local lines = GH and GH.db and GH.db.settings and GH.db.settings.lines
+            if not lines then return "no settings" end
+            DB.polishLines = {}
+            for k, v in pairs(lines) do DB.polishLines[k] = v end
+            lines.lowest, lines.market, lines.quantity, lines.craft, lines.vendor = true, true, true, true, true
+            lines.stack = "always"
+            if GH.Tab and GH.Tab.Refresh then GH.Tab.Refresh() end
+            return "all on"
+        end },
+    { text = "Hover a piece of gear in your bags that Glass House has a price for (any green with a price).",
+        screenshot = "gear", wait = function()
+            if not GameTooltip:IsVisible() then return false, "waiting for a tooltip" end
+            local lines, _, count = gameTooltipLines()
+            if not hasOurLine(lines) then return false, "that one has no Glass House price" end
+            local gaps = 0
+            for i = 1, count do if lines[i] and lines[i].gap then gaps = gaps + 1 end end
+            DB.polishGear = { lines = count, gaps = gaps, height = num(GameTooltip:GetHeight()) }
+            return true, string.format("%d lines, %d small gaps, %s high", count, gaps, tostring(DB.polishGear.height))
+        end },
+    { text = "Is that tooltip's height comfortable, with the gaps visible but small?", ask = true },
+    { text = "Now hover something Glass House has no price for (a quest item, your hearthstone).",
+        screenshot = "other", wait = function()
+            if not GameTooltip:IsVisible() then return false, "waiting for a tooltip" end
+            local lines, n = gameTooltipLines()
+            if hasOurLine(lines) then return false, "that one has a Glass House price" end
+            local small = {}
+            for i = 1, n do if lines[i] and lines[i].gap then small[#small + 1] = i end end
+            DB.polishOther = { small = small, scanned = n }
+            return true, #small == 0 and string.format("no line in the small font (%d checked)", n)
+                or ("lines still small: " .. table.concat(small, ", "))
+        end },
+    { text = "Do all of its lines look normal size?", ask = true },
+    { text = "Putting your tooltip settings back.", auto = true, run = function()
+            local GH = global("GlassHouse")
+            local lines = GH and GH.db and GH.db.settings and GH.db.settings.lines
+            if not (lines and DB.polishLines) then return "nothing to put back" end
+            for k in pairs(lines) do lines[k] = nil end
+            for k, v in pairs(DB.polishLines) do lines[k] = v end
+            DB.polishLines = nil
+            if GH.Tab and GH.Tab.Refresh then GH.Tab.Refresh() end
+            return "restored"
+        end },
+})
+
+--------------------------------------------------------------------------------
 -- Boot
 --------------------------------------------------------------------------------
 
