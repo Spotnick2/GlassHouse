@@ -109,6 +109,28 @@ TooltipDataProcessor = {
 }
 GameTooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
 
+-- Blizzard's settings window (Blizzard_Settings_Shared): a canvas category,
+-- and the category last opened.
+Settings = {
+    RegisterCanvasLayoutCategory = function(panel, name)
+        return { panel = panel, name = name, GetID = function() return name end }
+    end,
+    RegisterAddOnCategory = function(category) WoW.addonCategory = category end,
+    OpenToCategory = function(id) WoW.openedCategory = id end,
+}
+
+-- The WowStyle1 dropdown (Blizzard_Menu/Mainline/MenuTemplates.xml:3, mixin
+-- DropdownButtonMixin in Blizzard_Menu/DropdownButton.lua): SetupMenu keeps
+-- the generator, GenerateMenu runs it again (its text follows the selection).
+Kit.allowMethods({
+    ["Button:SetupMenu"] = "DropdownButtonMixin:SetupMenu, Blizzard_Menu/DropdownButton.lua:237",
+    ["Button:GenerateMenu"] = "DropdownButtonMixin:GenerateMenu, Blizzard_Menu/DropdownButton.lua:255",
+})
+WoW.templates.WowStyle1DropdownTemplate = function(w)
+    function w:SetupMenu(generator) self._setupMenu = generator end
+    function w:GenerateMenu() self._generated = (self._generated or 0) + 1 end
+end
+
 -- LibStub reads as nil until another addon loads it (LibForeverRecipes comes that way).
 Kit.strict({ GlassHouse = true, GlassHouseDB = true, GlassHouseProbeDB = true, Auctionator = true,
     AuctionHouseFrame = true, LibStub = true })

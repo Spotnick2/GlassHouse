@@ -12,4 +12,5 @@ Store.lua
 API.lua
 Scan.lua
 Tooltip.lua
+Options.lua
 GlassHouse.lua
