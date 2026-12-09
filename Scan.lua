@@ -542,6 +542,14 @@ local function updateControl(c, text, can, progress)
         c:SetText(wait > 0 and clock(wait) or c.idleText)
         c:SetEnabled(can)
     end
+    -- Green when a scan can start; grey while it can't; white during one.
+    if p == "idle" and can then
+        c.status:SetTextColor(0.45, 1, 0.45)
+    elseif p == "idle" then
+        c.status:SetTextColor(0.75, 0.75, 0.75)
+    else
+        c.status:SetTextColor(1, 1, 1)
+    end
     if GameTooltip:GetOwner() == c and GameTooltip:IsShown() then Scan.ShowTooltip(c) end
     if progress then
         c.status:Hide()
