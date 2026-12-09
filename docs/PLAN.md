@@ -566,7 +566,7 @@ its scroll column; `/gh guard vendor|overpay on/off`.
 **Verification:**
 - Unit tests on stubs of the sell frames, the BuyDialog and the popup: each rule's thresholds
   (the item bid, the cut by house, the ratio, every no-warning case); the cover's placement and
-  strata, its acknowledgement and re-arming by the poll; the warnings following a falling quote
+  strata, its acknowledgement, and re-arming by the hooks (a price change, then a Post click with no poll tick between, lands on the cover); the warnings following a falling quote
   and the matching auction; no Blizzard method called but the getters (`Kit.checkMethods`).
 - In game: post below vendor and above it with the guard on and off; a commodity and an item
   bought over the ratio; then the taint check (buy, close the auction house, use a bag item in
@@ -582,6 +582,8 @@ its scroll column; `/gh guard vendor|overpay on/off`.
   sell frames' own `UpdatePostButtonState` and `SetItem` are hooked; F6 variants from the link,
   not `itemSuffix`; F7 (BLOCKER) Smart Navigation presses Post past the cover: the second click is
   promised for the pointer only, the warning line for the gamepad.
+- Round 3: F4, F6, F7 resolved, no new blocker. **CONSENSUS: YES** (2026-12-09). Runtime
+  behaviour and taint stay to verify in game.
 
 ### Repo skeleton (from GuildSpy)
 TOC `## Interface: 16001`, `X-Curse-Project-ID: 1857732`; `.pkgmeta` externals pinned (LibGlass
