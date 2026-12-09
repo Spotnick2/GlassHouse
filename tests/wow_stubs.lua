@@ -29,6 +29,10 @@ WoW.player = { name = "Karuzo Morphisto", faction = "Horde" }
 WoW.rules = { [10] = false, [214] = false, [213] = false }      -- Hardcore, RP, PvP
 function UnitName(unit) if unit == "player" then return WoW.player.name end end
 function UnitFactionGroup(unit) if unit == "player" then return WoW.player.faction, WoW.player.faction end end
+-- The auctioneer the window opened at (dump: UnitGUID): an Orgrimmar one unless a test says otherwise.
+function WoW.npcAt(id) WoW.npcGUID = id and ("Creature-0-3110-0-1-" .. id .. "-00004E1A2B") or nil end
+WoW.npcAt(8673)
+function UnitGUID(unit) if unit == "npc" then return WoW.npcGUID end end
 C_GameRules = { IsGameRuleActive = function(id) return WoW.rules[id] end }
 Enum = { GameRule = { HardcoreRuleset = 10, RPRuleset = 214, PvPRuleset = 213 }, TooltipDataType = { Item = 0 } }
 

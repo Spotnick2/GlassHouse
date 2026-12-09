@@ -48,9 +48,16 @@ local function status()
     local n, batches = Store.Count(p)
     local newest = Store.Newest(p)
     local wait = Scan.ReadyIn()
+    local next = wait > 0 and string.format("in %d min", math.ceil(wait / 60)) or "ready"
+    -- At an auction house that isn't a faction one, no scan is available here (Codex on #22).
+    if Scan.IsOpen() and not Scan.AtFactionHouse() then next = "not at this auction house" end
     say(string.format("%s: %d prices from %d scan%s%s. Next scan available: %s.", p, n, batches, batches == 1 and "" or "s",
-        newest and (", the newest " .. GH.Ago(newest.t)) or "",
-        wait > 0 and string.format("in %d min", math.ceil(wait / 60)) or "ready"))
+        newest and (", the newest " .. GH.Ago(newest.t)) or "", next))
+    if Scan.IsOpen() then
+        local npc = Scan.Auctioneer()
+        say(string.format("auction house: auctioneer %s, %s.", npc and tostring(npc) or "unknown",
+            Scan.AtFactionHouse() and "a faction house" or "not a faction house: full scans only at a faction one"))
+    end
     -- The addon's memory, garbage included (the plan's target: about 3 MB at rest).
     UpdateAddOnMemoryUsage()
     say(string.format("memory: %.1f MB.", GetAddOnMemoryUsage(ADDON) / 1024))

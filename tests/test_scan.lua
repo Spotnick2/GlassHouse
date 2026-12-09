@@ -40,6 +40,39 @@ WoW.ah.rows = {
 local ok, why = Scan.Start()
 check(not ok and why:find("open the auction house", 1, true), "no scan with the auction house closed")
 
+-- Which auction house: a faction capital's only (docs/PLAN.md "Which auction house").
+eq(Scan.NpcID("Creature-0-3110-0-1-8673-00004E1A2B"), 8673, "a creature GUID gives its NPC ID")
+eq(Scan.NpcID("Player-3110-0A1B2C3D"), nil, "  a player's gives none")
+eq(Scan.NpcID("Pet-0-3110-0-1-8673-0100A1B2C3"), nil, "  nor a pet's")
+eq(Scan.NpcID(nil), nil, "  nor no GUID")
+for _, case in ipairs({ { 9858, "9858" }, { 8661, "8661" }, { 257037, "257037" }, { nil, "unknown" } }) do
+    WoW.npcAt(case[1])
+    WoW.fire("AUCTION_HOUSE_SHOW")
+    ok, why = Scan.Start()
+    check(not ok and why:find("faction auction house only, for now (auctioneer " .. case[2] .. ")", 1, true),
+        "no scan at auctioneer " .. case[2])
+    local text, can = Scan.Status()
+    check(not can and text:find("auctioneer " .. case[2], 1, true), "  the status line says why, the button is grey")
+    eq(WoW.ah.calls, 0, "  and the server is never asked")
+    WoW.fire("AUCTION_HOUSE_CLOSED")
+end
+for _, id in ipairs({ 9856, 8722, 15676, 15682, 15683 }) do   -- Grimful (Orgrimmar), Gullem (Thunder
+    WoW.npcAt(id)                                             -- Bluff), Yarly, Cain, Naxxremis (Undercity)
+    WoW.fire("AUCTION_HOUSE_SHOW")
+    check(Scan.AtFactionHouse() and Scan.Auctioneer() == id, "auctioneer " .. id .. " is a faction house")
+    WoW.fire("AUCTION_HOUSE_CLOSED")
+end
+-- /gh status agrees with the button at a goblin house (Codex on #22).
+WoW.npcAt(9858)
+WoW.fire("AUCTION_HOUSE_SHOW")
+newChat()
+SlashCmdList.GLASSHOUSE("status")
+local said = table.concat(newChat(), " | ")
+check(said:find("Next scan available: not at this auction house", 1, true)
+    and said:find("auctioneer 9858, not a faction house", 1, true), "/gh status says no scan here at a goblin house")
+WoW.fire("AUCTION_HOUSE_CLOSED")
+WoW.npcAt(8673)
+
 WoW.fire("AUCTION_HOUSE_SHOW")
 ok = Scan.Start()
 check(ok, "a scan starts with the auction house open")

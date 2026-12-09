@@ -30,6 +30,7 @@ local WEAPON, ARMOR = 2, 4                 -- the classes whose links carry a va
 local ITEMS = 2 ^ 20
 
 local S = { phase = "idle" }               -- idle, waiting, reading, saving
+local auctioneer                           -- the NPC ID that opened the auction house; false: none read
 local pending                              -- a cancelled call the server may still answer: { endAt }
 local ahOpen = false
 local classOf = {}                         -- itemID -> classID (false: unknown), per session
@@ -90,6 +91,44 @@ end
 
 function Scan.Phase() return S.phase end
 function Scan.IsOpen() return ahOpen end
+
+--------------------------------------------------------------------------------
+-- Which auction house (docs/PLAN.md "Which auction house"). The goblin houses
+-- (Booty Bay, Gadgetzan, Everlook, Riverglades...) are one separate,
+-- cross-faction market, Blackwater: its listings must never go into the
+-- faction's prices. No API names the open house, so the auctioneer does: only
+-- a listed faction-capital auctioneer counts, anything else (a goblin one, an
+-- unclassified one, none read) refuses the scan.
+--------------------------------------------------------------------------------
+
+-- Wowhead Forever, 2026-12-08: every one is in a faction capital.
+local FACTION_AUCTIONEERS = {
+    [8673] = true, [9856] = true, [8724] = true,                    -- Orgrimmar
+    [8672] = true, [8721] = true, [15675] = true, [15676] = true,   -- Undercity
+    [15682] = true, [15683] = true, [15684] = true, [15686] = true,
+    [8674] = true, [8722] = true,                                   -- Thunder Bluff
+    [8670] = true, [8719] = true, [15659] = true,                   -- Stormwind
+    [8671] = true, [8720] = true, [9859] = true,                    -- Ironforge
+    [8723] = true, [15679] = true,                                  -- Darnassus
+}
+
+-- A creature GUID's NPC ID ("Creature-0-server-instance-zone-ID-spawn"), or nil.
+function Scan.NpcID(guid)
+    if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return nil end
+    local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+    if kind ~= "Creature" then return nil end
+    return tonumber(id)
+end
+
+-- The auctioneer the open auction house was opened at (false: none read), and
+-- whether it's a faction house a scan may read.
+function Scan.Auctioneer() return auctioneer end
+function Scan.AtFactionHouse() return auctioneer and FACTION_AUCTIONEERS[auctioneer] == true or false end
+
+local function houseRefusal()
+    return string.format("Glass House scans at a faction auction house only, for now (auctioneer %s)",
+        auctioneer and tostring(auctioneer) or "unknown")
+end
 
 --------------------------------------------------------------------------------
 -- Reading the rows.
@@ -216,6 +255,7 @@ end
 function Scan.Start()
     if S.phase ~= "idle" then return false, "a scan is already running." end
     if not ahOpen then return false, "open the auction house first." end
+    if not Scan.AtFactionHouse() then return false, houseRefusal() .. "." end
     local p = Store.Partition()
     if not p then return false, "this character's ruleset isn't known yet: try again in a moment." end
     if Store.Busy(p) then return false, "the last prices are still being saved." end
@@ -303,6 +343,7 @@ events:SetScript("OnEvent", function(_, event)
         onRows()
     elseif event == "AUCTION_HOUSE_SHOW" then
         ahOpen = true
+        auctioneer = Scan.NpcID(UnitGUID("npc")) or false
         if Scan.ShowUI then Scan.ShowUI() end
         refresh()
     elseif event == "AUCTION_HOUSE_CLOSED" then
@@ -343,7 +384,9 @@ function Scan.Status()
         return string.format("Saving %d%%", math.floor(100 * done)), false, WAIT_PART + READ_PART + (1 - WAIT_PART - READ_PART) * done
     end
     local wait, text = Scan.WaitIn()
-    if pending then
+    if not Scan.AtFactionHouse() then
+        return houseRefusal(), false
+    elseif pending then
         text = "Waiting out the cancelled scan: " .. clock(Scan.PendingIn())
     elseif wait > 0 then
         text = "Next scan available in " .. clock(wait)
@@ -408,7 +451,9 @@ function Scan.ShowTooltip(owner)
         if GetServerTime() - b.t < 86400 then when = when .. date(" (%H:%M)", b.t) end
     end
     tt:AddDoubleLine("Last full scan", when, 1, 0.82, 0, 1, 1, 1)
-    if S.phase == "idle" then
+    if S.phase == "idle" and not Scan.AtFactionHouse() then
+        tt:AddLine(houseRefusal() .. ": the goblin houses are a separate market.", 1, 0.3, 0.3, true)
+    elseif S.phase == "idle" then
         local wait = Scan.WaitIn()
         tt:AddDoubleLine("Next scan available", wait > 0 and ("in " .. clock(wait)) or "now", 1, 0.82, 0, 1, 1, 1)
         local other = Scan.OtherAsked()
@@ -478,4 +523,7 @@ end
 
 GH._test = GH._test or {}
 GH._test.scanState = function() return S end
-GH._test.resetScan = function() S, classOf, ahOpen, pending = { phase = "idle" }, {}, false, nil; stopWorker() end
+GH._test.resetScan = function()
+    S, classOf, ahOpen, pending, auctioneer = { phase = "idle" }, {}, false, nil, nil
+    stopWorker()
+end
