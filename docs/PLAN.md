@@ -220,6 +220,11 @@ because of it:
 - each auction counts at most 65 535 units, and Q and A are capped while staging (F2, F8);
 - a fixed 8-slot sample with one tie rule, and a partial last auction (F3);
 - the value is finalized in the budgeted merge, and a warm-scan peak is measured (F4);
+- **replaced after the first live scan (2026-12-09, PR #23):** the fixed 8-slot sample became a
+  second read of the rows (below, "The second read"). Codex consulted again (gpt-6.2-astra, high).
+  The value is now averaged as an offset from the lowest price (its F1). Both reads are one
+  "reading" phase (F4), with no sort at the merge. The scan reports how many ranked auctions it
+  holds (F3);
 - stats decode against the base price, and are owned by the winning merge branch (F5);
 - craft cost is compared per item made, and a partial cost shows no profit (F6);
 - the tab's placement and an in-game taint check (F7).
@@ -260,30 +265,50 @@ day when it isn't today: "yesterday 18:52", "Mon 18:52".
 - **Quantity Q and auctions A:** streamed per base key into one staging number,
   `Q * 2^20 + A`. Both are capped while staging, not only when saved: Q at 2^23 − 1 and A at
   2^20 − 1, each before it's packed, so neither field can corrupt the other (Codex F8: an
-  uncapped Q ≥ 2^33 loses A's low bit). The cap doesn't change the market value: at Q = 2^23 − 1
-  the target T is already 1 258 292 units, more than 8 clipped auctions can hold (524 280).
+  uncapped Q ≥ 2^33 loses A's low bit). With the second read, the cap can change the market
+  value of an item listed over 8 388 607 units: T is then 1 258 292 units instead of 15 % of the
+  real quantity. That's the stated definition (Codex on the second read, F2).
 - **A row is checked before it's sampled.** A unit price over the 37-bit limit is skipped there,
   with the existing check, instead of at commit.
-- **The cheapest K = 8 auctions per base key,** kept sorted, ascending, in a fixed array of 8 packed
-  numbers `unit * 2^16 + min(count, 65535)`. A row is admitted when its packed number is below the
-  8th. It's shifted into place within slots 1-8, so the array never grows to 9. The same
-  comparison serves admission and order, so at an equal price the smaller stack comes first,
-  deterministically. A rejected row costs one comparison.
-- **Market value:** the target is `T = ceil(3 * Q / 20)` units, the cheapest 15 % of Q.
-  - Walk the 8 in order, taking whole auctions until the last one supplies only the units still
-    needed. The value is the cost of the units taken divided by the units taken.
-  - When the 8 hold fewer than T units (an item listed one at a time in many auctions, such as
-    gear), it's their weighted average.
-  - **The stated definition:** "the cheapest 15 % of the quantity, from at most the cheapest 8
-    auctions, each counting at most 65 535 units". Q = 1, or a single auction, gives its unit price.
+- **Why a second read (live scan, 2026-12-09):** the first design kept each item's 8 cheapest
+  auctions. An item with more than ~53 auctions has a T larger than 8 auctions can hold: 1 690 of
+  7 214 items, every common trade good among them. Linen: 415 auctions, T = 1 595 units, the 8
+  cheapest stacks ~160. Their value was the cheapest 1-2 %, and 5 409 items decoded to market =
+  lowest.
+- **The second read.** The first read gives each item's Q, so T = `ceil(3 * Q / 20)` (at least 1)
+  is known before anything is dropped. The second read takes every row again, `GetReplicateItemInfo`
+  only (no links; variants get no stats), with the first read's filter. The probe found a row's
+  count, buyout and item unchanged when read again.
+  - Per item, a max-heap of packed numbers `unit * 2^16 + min(count, 65535)` and the sum of their
+    clipped units. Once the heap covers T, an auction at or above its dearest is skipped. A cheaper
+    one goes in, then the dearest go while the rest still cover T. T is fixed, so a dropped auction
+    is never needed again. It keeps exactly the cheapest auctions covering T (checked against a full
+    sort on random streams with ties and oversized stacks). Covering less than T (the rows changed
+    between the reads), it keeps them all.
+  - An item the first read didn't count is skipped.
+- **Market value:** the average unit price of the cheapest T units. Every kept auction counts in
+  full except the dearest, which gives only what's still needed (`its count − (sum − T)`). It's
+  summed as an offset from the lowest price, so equal prices add exactly nothing: 56 auctions of
+  8 192 at 2^37 − 3 lost a unit in the last place when summed whole, and their stats were dropped
+  (Codex F1).
+  - **The stated definition:** "the cheapest 15 % of the quantity (at most 8 388 607), each auction
+    counting at most 65 535 units". Q = 1, or a single auction, gives its unit price.
   - A lone cheap auction of 1 among 200 units still sets the lowest price, while the market value
     stays near the rest.
 - **When it's computed:** each base key's value is finalized in the budgeted merge, when that key
-  is merged, never in a separate pass over every array.
-- **Transient memory:** about 7 200 arrays, ~1.3 MB estimated, plus their key table and the Q/A
-  staging. At the end of a repeat scan's read, everything is live together: saved prices, saved
-  stats, staged minima, Q/A and the arrays. That point is measured against twice the same run's
-  idle memory.
+  is merged, from its heap in one walk (no sort). The heap goes then.
+- **Both reads are the "reading" phase.** The second starts on the next frame, from row 0, under the
+  same budget. Cancel or a closed auction house stops either, and nothing changed. The save begins
+  only after the second read's last row. A logout during the save finishes it from the heaps.
+  The progress bar gives each read half of 30-90 %, and the status says "Reading 1/2" or "2/2".
+- **Transient memory:** about 0.15 × A + 1 ranked auctions per item, ~57 k numbers in ~7 k tables
+  for this auction house, plus the Q/A staging. One item can hold more: 3 000 cheap singles under
+  one big dearer stack keep all 3 001 (Codex F3). At the end of a repeat scan's second read,
+  everything is live together: saved prices, saved stats, staged minima, Q/A and the heaps. The
+  scan reports that memory (without a collection: garbage included), the second read's time, the
+  most ranked auctions held at once and the largest heap. A collected figure needs a probe step.
+  The live scan before the change: 12.4 MB at the end of its read, garbage included, 3.7 ms
+  longest frame.
 - **Saved:** `stats[partition][key]` holds one number per base key:
   `ratio * 2^43 + Q * 2^20 + A` (10 + 23 + 20 bits; the maximum is exactly 2^53 − 1, which the
   probe saved and reloaded exactly).
@@ -405,9 +430,13 @@ content frame is parented to the AH frame. The small button by the gold stays ou
 - **Tests:**
   - a scan refused at a Blackwater auctioneer, at an unclassified one (257037) and with no NPC,
     and allowed at a listed faction one;
-  - admission and order, including ties at the 8th slot, a fixed 8-slot array, and the target
-    `ceil(3Q/20)` with a partial last auction;
-  - Q = 1, a single auction, fewer than T units in 8 auctions, a count over 65 535, A
+  - the heap against a full sort on random streams (ties, counts over 65 535, Q below the units),
+    the same stacks arriving cheapest or dearest first, a big cheap stack evicting 300 singles in
+    one row, and the target `ceil(3Q/20)` with a partial dearest auction;
+  - 56 equal auctions at 2^37 − 3 averaging to exactly the lowest (Codex F1);
+  - closing the auction house during the second read (nothing changed) and a logout after the
+    first save slice (every item's stats written);
+  - Q = 1, a single auction, fewer than T units kept, a count over 65 535, A
     saturating without carrying into Q, and Q at its cap with an odd A kept exact;
   - the ratio's bounds (1.0x, 163x, code 1023 saturated, rounding) and the 53-bit maximum;
   - 1 unit at 1g under 199 at 10g: the sample averages exactly 97 000 copper before packing, and

@@ -48,34 +48,88 @@ function Store.Unpack(v)
     return (v - slot) / SLOTS, slot
 end
 
--- Market stats (docs/PLAN.md "Market stats"). A sampled auction is one number,
--- unit * 2^16 + min(count, 65535); the 8 cheapest of an item are kept sorted.
+-- Market stats (docs/PLAN.md "Market stats"). A ranked auction is one number,
+-- unit * 2^16 + min(count, 65535). The scan's second read keeps, per item, the
+-- cheapest auctions whose units cover T = ceil(3Q/20), in a max-heap.
 local SAMPLE_COUNT = 65536
 local Q_MAX, A_MAX = 2 ^ 23 - 1, 2 ^ 20 - 1
 local Q_UNIT, RATIO_UNIT = 2 ^ 20, 2 ^ 43
 local RATIO_STEP, SATURATED = math.log(1.005), 1023
-Store.SAMPLES, Store.Q_MAX, Store.A_MAX = 8, Q_MAX, A_MAX
+Store.Q_MAX, Store.A_MAX = Q_MAX, A_MAX
 
 function Store.PackSample(unit, count)
     return unit * SAMPLE_COUNT + (count < SAMPLE_COUNT - 1 and count or SAMPLE_COUNT - 1)
 end
 
--- The market value of an item listed Q units in all, from its cheapest
--- auctions (sorted packed samples): the average unit price of its cheapest
--- 15 % (T = ceil(3Q/20) units, the last auction giving only what's still
--- needed); all the samples' average when they hold fewer than T.
-function Store.MarketValue(samples, q)
-    local want = math.max(1, math.ceil(3 * q / 20))
-    local taken, cost = 0, 0
-    for i = 1, #samples do
-        local v = samples[i]
-        local count = v % SAMPLE_COUNT
-        local take = math.min(count, want - taken)
-        taken, cost = taken + take, cost + take * ((v - count) / SAMPLE_COUNT)
-        if taken >= want then break end
+-- The units an item's market value covers: 15 % of its quantity, at least 1.
+function Store.Target(q)
+    return math.max(1, math.ceil(3 * q / 20))
+end
+
+local function siftDown(h, i, n)
+    local v = h[i]
+    while true do
+        local c = 2 * i
+        if c > n then break end
+        if c < n and h[c + 1] > h[c] then c = c + 1 end
+        if h[c] <= v then break end
+        h[i] = h[c]
+        i = c
     end
-    if taken == 0 then return nil end
-    return cost / taken
+    h[i] = v
+end
+
+-- Adds one auction (packed) to an item's heap `h`, whose clipped units sum to
+-- `sum`, and returns the new sum. Keeps the minimal cheapest prefix covering
+-- `t`: once it covers t, an auction at or above the dearest can't improve it;
+-- a cheaper one goes in, then the dearest go while the rest still cover t.
+-- t is fixed, so a dropped auction is never needed again. Covering less than
+-- t, it keeps every auction (the scan's rows changed between its reads).
+function Store.RankAdd(h, v, t, sum)
+    local n = #h
+    if sum >= t and n > 0 and v >= h[1] then return sum end
+    n = n + 1
+    local i = n
+    while i > 1 do
+        local parent = (i - i % 2) / 2
+        if h[parent] >= v then break end
+        h[i] = h[parent]
+        i = parent
+    end
+    h[i] = v
+    sum = sum + v % SAMPLE_COUNT
+    while n > 1 do
+        local c = h[1] % SAMPLE_COUNT
+        if sum - c < t then break end
+        sum = sum - c
+        h[1] = h[n]
+        h[n] = nil
+        n = n - 1
+        siftDown(h, 1, n)
+    end
+    return sum
+end
+
+-- The market value from an item's heap (summing `sum` units) and target `t`:
+-- the average unit price of its cheapest t units, every auction in full but
+-- the dearest (the root), which gives only what's still needed. Averaged as
+-- an offset from `lowest`, so equal prices add exactly nothing (Codex on the
+-- second read, F1: 56 auctions at 2^37 - 3 lost a unit in the last place).
+-- Covering less than t: all of it. nil for an empty heap.
+function Store.MarketValue(h, sum, t, lowest)
+    local n = #h
+    if n == 0 or sum <= 0 then return nil end
+    local excess = sum > t and sum - t or 0
+    local cost = 0
+    for i = 1, n do
+        local v = h[i]
+        local count = v % SAMPLE_COUNT
+        cost = cost + count * ((v - count) / SAMPLE_COUNT - lowest)
+    end
+    local top = h[1]
+    local topCount = top % SAMPLE_COUNT
+    cost = cost - excess * ((top - topCount) / SAMPLE_COUNT - lowest)
+    return lowest + cost / (sum - excess)
 end
 
 -- The saved stats number, or nil when out of range. q and a are capped.

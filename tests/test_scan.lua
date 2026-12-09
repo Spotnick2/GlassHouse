@@ -237,6 +237,9 @@ Scan.Start()
 WoW.ah.live = true
 WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 WoW.tick()
+eq(Scan.Phase(), "reading", "the first read done, the second waits for the next frame")
+check(Scan.Status():find("Reading 2/2", 1, true), "  the status says the second read")
+WoW.tick()
 WoW.profileStep = 1
 WoW.tick()
 eq(Scan.Phase(), "saving", "a save under way")
@@ -251,7 +254,7 @@ eq(Scan.Phase(), "idle", "the save ends with the auction house closed")
 eq(priceOf(50300), 3, "  with every price in")
 
 
--- Market stats from a real read: the cheapest 8 kept, quantity and auctions.
+-- Market stats from a real read: the cheapest 15 % ranked, quantity and auctions.
 WoW.fire("AUCTION_HOUSE_SHOW")
 WoW.epoch = WoW.epoch + 16 * 60
 local CANDLE, FLOOD = 17020, 3575
@@ -262,9 +265,9 @@ WoW.ah.rows = {}
 local units = { 16, 9, 5, 14, 7, 12, 6, 11, 8, 13, 10, 15 }
 for i, u in ipairs(units) do WoW.ah.rows[i] = { id = CANDLE, count = 2, buyout = 2 * u } end
 WoW.ah.rows[#WoW.ah.rows + 1] = { id = CANDLE, count = 1, buyout = 12 }   -- a tie with the 8th's price, smaller stack
--- 60 single auctions in a shuffled order (units 100..6000): T = 9 is more than 8
--- auctions hold, so the value is the 8 cheapest's average, 450 (9 would give
--- 500, a different ratio), and only if the array keeps exactly the 8 cheapest.
+-- 60 single auctions in a shuffled order (units 100..6000): T = 9, so the value
+-- is the 9 cheapest's average, 500 (8 would give 450, a different ratio), and
+-- only if the second read keeps exactly the 9 cheapest whatever the order.
 local TORCH = 6183
 WoW.items[TORCH] = { class = 15, stack = 20 }
 local order = {}
@@ -284,18 +287,67 @@ local mv, mq, ma = API.GetMarket(CANDLE)
 -- Q = 25, T = 4: the two cheapest stacks (5, 5, 6, 6) average 5.5 -> ratio 19 -> 5.5 copper rounded.
 check(mq == 25 and ma == 13, "quantity 25 in 13 auctions")
 eq(mv, math.floor(5 * 1.005 ^ 19 + 0.5), "  the market value is the cheapest 15 %'s, decoded")
+eq(math.floor(GH.db.stats[P][CANDLE] / 2 ^ 43), 19, "  saved as ratio 19 (5.5 over 5: T from Q = 25, not A = 13)")
 local tv, tq, ta = API.GetMarket(TORCH)
 check(tq == 60 and ta == 60, "60 single auctions")
-eq(tv, math.floor(100 * 1.005 ^ math.floor(math.log(450 / 100) / math.log(1.005) + 0.5) + 0.5),
-    "  the market value is the 8 cheapest's average, whatever the order")
+eq(tv, math.floor(100 * 1.005 ^ math.floor(math.log(500 / 100) / math.log(1.005) + 0.5) + 0.5),
+    "  the market value is the 9 cheapest's average (15 %), whatever the order")
 local _, fq, fa = API.GetMarket(FLOOD)
 check(fq == Store.Q_MAX and fa == 3, "a quantity over the cap stays capped, with its 3 auctions exact")
 local _, sq = API.GetMarket(WoW.link(SWORD, { 12718 }))
 check(sq ~= nil, "a variant's link gives its item's figures")
 eq(GH.db.stats[P][Store.Key(SWORD, 12718)], nil, "  variants get no stats of their own")
+check(GH.db.scanReport.heapMax >= 1 and GH.db.scanReport.ranked >= GH.db.scanReport.heapMax,
+    "the scan reports the ranked auctions held (at once and in one item)")
 local report = GH.db.scanReport
 check(report and report.rows == #WoW.ah.rows and report.peakKB >= 0 and report.maxMs >= 0,
     "the scan keeps its measurements (rows, memory, longest frame)")
 WoW.fire("AUCTION_HOUSE_CLOSED")
+
+-- Codex F4: the auction house closed during the second read: nothing changed.
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+local genBefore = GH.db.gen[P]
+local candleBefore = { API.GetMarket(CANDLE) }
+WoW.ah.rows = {}
+for i = 1, 300 do WoW.ah.rows[i] = { id = CANDLE, count = 1, buyout = 1 } end
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+WoW.tick()
+WoW.profileStep = 1
+WoW.tick()
+check(Scan.Phase() == "reading" and Scan.Status():find("Reading 2/2", 1, true), "partway through the second read")
+WoW.ah.live = false
+WoW.fire("AUCTION_HOUSE_CLOSED")
+WoW.profileStep = 0.01
+eq(Scan.Phase(), "idle", "  closing the auction house stops it")
+eq(GH.db.gen[P], genBefore, "  no new generation")
+eq(select(2, API.GetMarket(CANDLE)), candleBefore[2], "  the candle's figures unchanged")
+WoW.advance(91)
+
+-- Codex F4: PLAYER_LOGOUT after the first save slice still writes the stats.
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = {}
+for i = 1, 3000 do WoW.ah.rows[i] = { id = 70000 + i, count = 4, buyout = 8 } end
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+local guard = 0
+while Scan.Phase() == "reading" and guard < 200 do WoW.tick(); guard = guard + 1 end
+WoW.profileStep = 1
+WoW.tick()
+eq(Scan.Phase(), "saving", "a big save under way")
+WoW.fire("PLAYER_LOGOUT")
+local allStats = true
+for i = 1, 3000 do
+    local _, q, a = API.GetMarket(70000 + i)
+    if q ~= 4 or a ~= 1 then allStats = false end
+end
+check(allStats, "  the logout's finish writes every item's stats from its ranked auctions")
+WoW.profileStep = 0.01
+WoW.fire("AUCTION_HOUSE_CLOSED")
+for _ = 1, 3 do WoW.tick() end
 
 done("test_scan")

@@ -60,7 +60,7 @@ end
 An item's market figures from the scan that set its lowest price. `item` is taken as in
 `GetPrice`. Always the item's own figures: a variant's link gives its item's.
 - `marketCopper` is a price one cheap auction can't skew: the average unit price of the cheapest
-  15 % of the quantity listed, from at most the 8 cheapest auctions, each counting at most 65 535.
+  15 % of the quantity listed (at most 8 388 607), each auction counting at most 65 535.
   It's saved within ±0.25 % and returned in whole copper. It's `nil` when it is over ~163 times
   the lowest price, a figure the saved form can't hold; the other values still return then.
 - `quantity` is how many were listed (at most 8 388 607). `auctions` is in how many auctions (at
