@@ -187,6 +187,13 @@ end
 function Options.Initialize()
     if panel then return end
     panel = CreateFrame("Frame", "GlassHouseOptions")
+    -- Hidden until Settings shows it: a new frame is shown, and when another
+    -- addon's canvas page was open, DisplayLayout reparents it into the
+    -- already-visible canvas and calls Show() with no change of visibility, so
+    -- OnShow (the builder) would never run and the page would stay blank
+    -- (Blizzard_SettingsPanel.lua:948-962; the porting guide, "An Options page
+    -- with sub-pages and an About page").
+    panel:Hide()
     panel.name = "Glass House"
     local built = false
     panel:SetScript("OnShow", function()

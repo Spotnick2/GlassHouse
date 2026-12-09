@@ -12,11 +12,18 @@ local Options = GH.Options
 check(WoW.addonCategory and WoW.addonCategory.name == "Glass House", "the page is registered under AddOns at login")
 check(Options.panel and not Options.page, "  and not built until shown")
 
+check(not Options.panel:IsShown(), "  and hidden until Settings shows it")
+
+-- The first visit comes from another addon's canvas page: the canvas is
+-- already visible, and DisplayLayout reparents the frame into it, then shows
+-- it (Blizzard_SettingsPanel.lua:948-962). OnShow must still run.
+local canvas = CreateFrame("Frame", nil, UIParent)
+check(canvas:IsVisible(), "the settings canvas is already visible")
+Options.panel:SetParent(canvas)
+Options.panel:ClearAllPoints()
+Options.panel:SetAllPoints(canvas)
 Options.panel:Show()
-if Options.panel._scripts and Options.panel._scripts.OnShow and not Options.page then
-    Options.panel._scripts.OnShow(Options.panel)
-end
-check(Options.page ~= nil, "shown: the page is built")
+check(Options.page ~= nil, "shown from a visible canvas: the page is built")
 
 -- The left column scrolls, its bar hidden while it fits.
 check(Options.scroll.scrollBarHideable == true, "the settings column is a scroll frame whose bar hides while it fits")
