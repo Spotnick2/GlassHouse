@@ -237,6 +237,9 @@ Scan.Start()
 WoW.ah.live = true
 WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 WoW.tick()
+eq(Scan.Phase(), "reading", "the first read done, the second waits for the next frame")
+check(Scan.Status():find("Reading 2/2", 1, true), "  the status says the second read")
+WoW.tick()
 WoW.profileStep = 1
 WoW.tick()
 eq(Scan.Phase(), "saving", "a save under way")
@@ -249,5 +252,185 @@ WoW.profileStep = 0.01
 for _ = 1, 5 do WoW.tick() end
 eq(Scan.Phase(), "idle", "the save ends with the auction house closed")
 eq(priceOf(50300), 3, "  with every price in")
+
+
+-- Market stats from a real read: the cheapest 15 % ranked, quantity and auctions.
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+local CANDLE, FLOOD = 17020, 3575
+WoW.items[CANDLE] = { class = 15, stack = 20 }
+WoW.items[FLOOD] = { class = 7, stack = 20 }
+WoW.ah.rows = {}
+-- 12 candle auctions, out of order, ties at the 8th: units 5..16 with stacks of 2.
+local units = { 16, 9, 5, 14, 7, 12, 6, 11, 8, 13, 10, 15 }
+for i, u in ipairs(units) do WoW.ah.rows[i] = { id = CANDLE, count = 2, buyout = 2 * u } end
+WoW.ah.rows[#WoW.ah.rows + 1] = { id = CANDLE, count = 1, buyout = 12 }   -- a tie with the 8th's price, smaller stack
+-- 60 single auctions in a shuffled order (units 100..6000): T = 9, so the value
+-- is the 9 cheapest's average, 500 (8 would give 450, a different ratio), and
+-- only if the second read keeps exactly the 9 cheapest whatever the order.
+local TORCH = 6183
+WoW.items[TORCH] = { class = 15, stack = 20 }
+local order = {}
+for i = 1, 60 do order[i] = 100 * (((i * 37) % 60) + 1) end
+for _, u in ipairs(order) do WoW.ah.rows[#WoW.ah.rows + 1] = { id = TORCH, count = 1, buyout = u } end
+-- A huge quantity: Q capped while staging, so an odd A stays exact (uncapped,
+-- 9e9 units * 2^20 is past 2^53 and A's low bit is lost: Codex F8).
+for i = 1, 3 do WoW.ah.rows[#WoW.ah.rows + 1] = { id = FLOOD, count = 3000000000, buyout = 3000000000 } end
+WoW.ah.rows[#WoW.ah.rows + 1] = { id = SWORD, count = 1, buyout = 1234, link = WoW.link(SWORD, { 12718 }) }
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+for _ = 1, 10 do WoW.tick() end
+eq(Scan.Phase(), "idle", "a scan with market stats is saved")
+local API = GH.API
+local mv, mq, ma = API.GetMarket(CANDLE)
+-- Q = 25, T = 4: the two cheapest stacks (5, 5, 6, 6) average 5.5 -> ratio 19 -> 5.5 copper rounded.
+check(mq == 25 and ma == 13, "quantity 25 in 13 auctions")
+eq(mv, math.floor(5 * 1.005 ^ 19 + 0.5), "  the market value is the cheapest 15 %'s, decoded")
+eq(math.floor(GH.db.stats[P][CANDLE] / 2 ^ 43), 19, "  saved as ratio 19 (5.5 over 5: T from Q = 25, not A = 13)")
+local tv, tq, ta = API.GetMarket(TORCH)
+check(tq == 60 and ta == 60, "60 single auctions")
+eq(tv, math.floor(100 * 1.005 ^ math.floor(math.log(500 / 100) / math.log(1.005) + 0.5) + 0.5),
+    "  the market value is the 9 cheapest's average (15 %), whatever the order")
+local _, fq, fa = API.GetMarket(FLOOD)
+check(fq == Store.Q_MAX and fa == 3, "a quantity over the cap stays capped, with its 3 auctions exact")
+local _, sq = API.GetMarket(WoW.link(SWORD, { 12718 }))
+check(sq ~= nil, "a variant's link gives its item's figures")
+eq(GH.db.stats[P][Store.Key(SWORD, 12718)], nil, "  variants get no stats of their own")
+check(GH.db.scanReport.heapMax >= 1 and GH.db.scanReport.ranked >= GH.db.scanReport.heapMax,
+    "the scan reports the ranked auctions held (at once and in one item)")
+eq(GH.db.scanReport.items, 4, "the scan counts its distinct items as it tallies them (candle, torch, flood, sword)")
+local report = GH.db.scanReport
+check(report.skipped ~= nil and report.noItem ~= nil, "the scan reports the rows it skipped and those without an item")
+check(report and report.rows == #WoW.ah.rows and report.peakKB >= 0 and report.maxMs >= 0,
+    "the scan keeps its measurements (rows, memory, longest frame)")
+WoW.fire("AUCTION_HOUSE_CLOSED")
+
+-- Codex F4: the auction house closed during the second read: nothing changed.
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+local genBefore = GH.db.gen[P]
+local candleBefore = { API.GetMarket(CANDLE) }
+WoW.ah.rows = {}
+for i = 1, 300 do WoW.ah.rows[i] = { id = CANDLE, count = 1, buyout = 1 } end
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+WoW.tick()
+WoW.profileStep = 1
+WoW.tick()
+check(Scan.Phase() == "reading" and Scan.Status():find("Reading 2/2", 1, true), "partway through the second read")
+WoW.ah.live = false
+WoW.fire("AUCTION_HOUSE_CLOSED")
+WoW.profileStep = 0.01
+eq(Scan.Phase(), "idle", "  closing the auction house stops it")
+eq(GH.db.gen[P], genBefore, "  no new generation")
+eq(select(2, API.GetMarket(CANDLE)), candleBefore[2], "  the candle's figures unchanged")
+WoW.advance(91)
+
+-- Codex F4: PLAYER_LOGOUT after the first save slice still writes the stats.
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = {}
+for i = 1, 3000 do WoW.ah.rows[i] = { id = 70000 + i, count = 4, buyout = 8 } end
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+local guard = 0
+while Scan.Phase() == "reading" and guard < 200 do WoW.tick(); guard = guard + 1 end
+WoW.profileStep = 1
+WoW.tick()
+eq(Scan.Phase(), "saving", "a big save under way")
+WoW.fire("PLAYER_LOGOUT")
+local allStats = true
+for i = 1, 3000 do
+    local _, q, a = API.GetMarket(70000 + i)
+    if q ~= 4 or a ~= 1 then allStats = false end
+end
+check(allStats, "  the logout's finish writes every item's stats from its ranked auctions")
+WoW.profileStep = 0.01
+WoW.fire("AUCTION_HOUSE_CLOSED")
+for _ = 1, 3 do WoW.tick() end
+
+-- /gh price with a name says what it takes (the owner typed "Linen Cloth").
+newChat()
+SlashCmdList.GLASSHOUSE("price Linen Cloth")
+local said = table.concat(newChat(), " | ")
+check(said:find("takes an item link", 1, true) and not said:find("no price for", 1, true),
+    "/gh price with a name explains it takes a link or an itemID")
+newChat()
+SlashCmdList.GLASSHOUSE("price 999999")
+said = table.concat(newChat(), " | ")
+check(said:find("no price for 999999", 1, true), "  an itemID never seen: no price")
+
+-- Codex on #23: the longest frame includes the end of a read (a slow memory reading).
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = {}
+for i = 1, 10 do WoW.ah.rows[i] = { id = 80000 + i, count = 1, buyout = 5 } end
+local realUpdate = UpdateAddOnMemoryUsage
+UpdateAddOnMemoryUsage = function() WoW.profileMs = WoW.profileMs + 50 end
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+for _ = 1, 6 do WoW.tick() end
+UpdateAddOnMemoryUsage = realUpdate
+eq(Scan.Phase(), "idle", "a small scan saved")
+check(GH.db.scanReport.maxMs >= 50, "  the longest frame counts a read's end (50 ms memory reading)")
+WoW.fire("AUCTION_HOUSE_CLOSED")
+
+-- Codex on #23: a variant's price older than its item's figures. Scan 1 lists the
+-- sword's variant with its link; scan 2 lists it without one, so only the item's
+-- price and figures are new.
+local VARIANT = WoW.link(SWORD, { 12761 })
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = { { id = SWORD, count = 1, buyout = 7000, link = VARIANT } }
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+for _ = 1, 6 do WoW.tick() end
+WoW.fire("AUCTION_HOUSE_CLOSED")
+WoW.advance(3600)
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = { { id = SWORD, count = 1, buyout = 6000 } }
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+for _ = 1, 6 do WoW.tick() end
+WoW.fire("AUCTION_HOUSE_CLOSED")
+local vCopper, vSeen, vExact = API.GetPrice(VARIANT)
+local _, _, _, mSeen = API.GetMarket(VARIANT)
+check(vCopper == 7000 and vExact and mSeen > vSeen, "a variant's price can be older than its item's figures")
+newChat()
+SlashCmdList.GLASSHOUSE("price " .. VARIANT)
+local saidV = table.concat(newChat(), " | ")
+check(saidV:find("with a buyout in 1 auction (the item's, seen", 1, true),
+    "  /gh price then gives the figures' own age, and says they count buyouts")
+newChat()
+SlashCmdList.GLASSHOUSE("price " .. SWORD)
+saidV = table.concat(newChat(), " | ")
+check(saidV:find("with a buyout in 1 auction.", 1, true) and not saidV:find("the item's, seen", 1, true),
+    "  for the item itself, one age")
+
+-- Codex on #23: the store refusing the save on the read's last frame ends the
+-- scan cleanly, with no error from timing the frame afterwards.
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = { { id = 90001, count = 1, buyout = 5 } }
+local realBegin = Store.Begin
+Store.Begin = function() return nil, "no free batch slot" end
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+newChat()
+local okTicks, err = pcall(function() for _ = 1, 4 do WoW.tick() end end)
+Store.Begin = realBegin
+check(okTicks, "a refused save raises no error: " .. tostring(err))
+eq(Scan.Phase(), "idle", "  the scan ends")
+check(table.concat(newChat(), " | "):find("couldn't be saved (no free batch slot)", 1, true), "  and says why")
+eq(priceOf(90001), nil, "  nothing saved")
+WoW.fire("AUCTION_HOUSE_CLOSED")
 
 done("test_scan")

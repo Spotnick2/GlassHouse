@@ -156,6 +156,69 @@ function Scan.OneBonus(link)
     return tonumber(link:match(ONE_BONUS))
 end
 
+-- The first read keeps each item's quantity and auctions (Q * 2^20 + A, each
+-- capped before it's packed so neither spills into the other). The second
+-- keeps, per item, the cheapest auctions covering 15 % of Q (Store.RankAdd);
+-- the market value comes from them when the item's price wins the merge
+-- (docs/PLAN.md "Market stats").
+local Q_UNIT, Q_MAX, A_MAX = 2 ^ 20, Store.Q_MAX, Store.A_MAX
+local function tally(itemID, count)
+    local s = S.supply[itemID]
+    if not s then
+        s = 0
+        S.items = S.items + 1
+    end
+    local a = s % Q_UNIT
+    local q = (s - a) / Q_UNIT + count
+    if q > Q_MAX then q = Q_MAX end
+    if a < A_MAX then a = a + 1 end
+    S.supply[itemID] = q * Q_UNIT + a
+end
+
+-- A row's item and unit price when it counts, else nil (the same rule in
+-- both reads; measured: a row's price doesn't change when read again).
+local function priced(A, i)
+    local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = A.GetReplicateItemInfo(i)
+    if not itemID and S.pass == 1 then S.noItem = S.noItem + 1 end   -- reported: the quantity check (#23)
+    if not (itemID and count and buyout and count > 0 and buyout > 0 and itemID < ITEMS) then return nil end
+    local unit = math.ceil(buyout / count)
+    if unit > Store.MAX_COPPER then return nil end   -- checked before it's counted, not at commit
+    return itemID, unit, count
+end
+
+local function rankRow(A, i)
+    local itemID, unit, count = priced(A, i)
+    local s = itemID and S.supply[itemID]
+    if not s then return end                 -- not counted, or not seen by the first read
+    local q = (s - s % Q_UNIT) / Q_UNIT
+    local heaps = S.heaps
+    local h = heaps[itemID]
+    if not h then
+        h = {}
+        heaps[itemID] = h
+    end
+    local before = #h
+    S.sums[itemID] = Store.RankAdd(h, Store.PackSample(unit, count), Store.Target(q), S.sums[itemID] or 0)
+    local after = #h
+    if after ~= before then
+        S.live = S.live + after - before
+        if S.live > S.livePeak then S.livePeak = S.live end
+        if after > S.heapMax then S.heapMax = after end
+    end
+end
+
+-- A base key's stats number, from its heap, when its price wins the merge.
+-- Its heap goes then: the scan's memory shrinks as the save runs.
+local function statsFor(key, copper)
+    if key >= ITEMS then return nil end
+    local h, s = S.heaps[key], S.supply[key]
+    S.heaps[key] = nil
+    if not (h and s) then return nil end
+    local a = s % Q_UNIT
+    local q = (s - a) / Q_UNIT
+    return Store.PackStats(Store.MarketValue(h, S.sums[key], Store.Target(q), copper), copper, q, a)
+end
+
 local function lower(staging, key, unit)
     local old = staging[key]
     if not old then
@@ -171,13 +234,13 @@ end
 -- positive count and buyout is skipped; a row without all its info still
 -- counts when it has both (measured, run #939).
 local function readRow(A, i, staging)
-    local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = A.GetReplicateItemInfo(i)
-    if not (itemID and count and buyout and count > 0 and buyout > 0 and itemID < ITEMS) then
+    local itemID, unit, count = priced(A, i)
+    if not itemID then
         S.skipped = S.skipped + 1
         return
     end
-    local unit = math.ceil(buyout / count)
     lower(staging, itemID, unit)
+    tally(itemID, count)
     local cls = classOfItem(itemID)
     if cls == WEAPON or cls == ARMOR then
         local link = A.GetReplicateItemLink(i)
@@ -207,6 +270,12 @@ local function abort(msg, note)
     say(msg)
 end
 
+-- One frame's work, measured: the longest is reported (the plan's budget + 5 ms).
+local function timed(t0)
+    local dt = debugprofilestop() - t0
+    if dt > S.maxMs then S.maxMs = dt end
+end
+
 local function onSaved()
     local c = S.commit
     local secs = GetTime() - S.callAt
@@ -215,6 +284,18 @@ local function onSaved()
     if S.noLink > 0 then
         msg = msg .. string.format(" %d gear auctions came without a link: they count for their item only.", S.noLink)
     end
+    -- The plan's measurements (docs/PLAN.md "Verification"), kept for the next read of the saved file.
+    msg = msg .. string.format(" Memory at the end of the reads: %.1f MB; longest frame %.1f ms.",
+        S.peakKB / 1024, S.maxMs)
+    if GH.db then
+        -- KB without a collection (garbage included); the second read's time;
+        -- the most ranked auctions held at once, and in one item.
+        GH.db.scanReport = { t = time(), rows = S.n, keys = S.keys, read1KB = math.floor(S.read1KB + 0.5),
+            peakKB = math.floor(S.peakKB + 0.5), maxMs = math.floor(S.maxMs * 10 + 0.5) / 10,
+            secs = math.floor(secs + 0.5), rankSecs = math.floor(S.rankSecs + 0.5),
+            ranked = S.livePeak, heapMax = S.heapMax, items = S.items, skipped = S.skipped,
+            noItem = S.noItem }
+    end
     finish(string.format("Saved %d prices", c.set))
     say(msg)
 end
@@ -222,29 +303,66 @@ end
 local function startSaving()
     stopWorker()
     S.phase = "saving"
-    local c, why = Store.Begin(S.p, S.staging, { t = GetServerTime(), by = UnitName("player") or "?", src = "me" })
+    local c, why = Store.Begin(S.p, S.staging, { t = GetServerTime(), by = UnitName("player") or "?", src = "me" },
+        statsFor)
     if not c then return abort("The scan couldn't be saved (" .. tostring(why) .. "). Nothing changed.", "Not saved") end
     S.commit = c
     worker:SetScript("OnUpdate", function()
-        if c:Step(BUDGET_MS) then onSaved() else refresh() end
+        local t0 = debugprofilestop()
+        local doneSaving = c:Step(BUDGET_MS)
+        timed(t0)
+        if doneSaving then onSaved() else refresh() end
     end)
     refresh()
 end
 
-local function readSlice()
+local function memoryKB()
+    UpdateAddOnMemoryUsage()
+    return GetAddOnMemoryUsage(ADDON) or 0
+end
+
+-- Both reads are the "reading" phase (Cancel and a closed auction house stop
+-- either, and nothing changed). The second starts on the next frame, from row
+-- 0; the save begins only after its last row.
+local function readWork(t0)
     local A = C_AuctionHouse
-    local t0 = debugprofilestop()
-    local i, n, staging = S.i, S.n, S.staging
+    local i, n, staging, second = S.i, S.n, S.staging, S.pass == 2
     while i < n do
         local stop = math.min(n, i + CHECK_ROWS)
-        while i < stop do
-            readRow(A, i, staging)
-            i = i + 1
+        if second then
+            while i < stop do
+                rankRow(A, i)
+                i = i + 1
+            end
+        else
+            while i < stop do
+                readRow(A, i, staging)
+                i = i + 1
+            end
         end
         if debugprofilestop() - t0 >= BUDGET_MS then break end
     end
     S.i = i
-    if i >= n then startSaving() else refresh() end
+    if i < n then return refresh() end
+    if not second then
+        S.read1KB = memoryKB()
+        S.pass, S.i, S.rankAt = 2, 0, GetTime()
+        return refresh()
+    end
+    -- Everything is live together here: the saved prices and stats, the
+    -- staged prices, the counts and the ranked auctions.
+    S.rankSecs = GetTime() - S.rankAt
+    S.peakKB = memoryKB()
+    startSaving()
+end
+
+-- The whole frame is timed, the reads' ends included: the memory reading and
+-- the save's start count toward the longest frame (Codex on #23). A save the
+-- store refused has already reset the scan: nothing left to time.
+local function readSlice()
+    local t0, scan = debugprofilestop(), S
+    readWork(t0)
+    if S == scan then timed(t0) end
 end
 
 --------------------------------------------------------------------------------
@@ -332,6 +450,8 @@ local function onRows()
     events:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE")
     if GH.db then GH.db.lastScan = time() end
     S.phase, S.n, S.i, S.keys, S.skipped, S.noLink, S.staging = "reading", n, 0, 0, 0, 0, {}
+    S.pass, S.supply, S.heaps, S.sums, S.maxMs, S.peakKB, S.read1KB = 1, {}, {}, {}, 0, 0, 0
+    S.live, S.livePeak, S.heapMax, S.items, S.rankSecs, S.noItem = 0, 0, 0, 0, 0, 0
     worker:SetScript("OnUpdate", readSlice)
     refresh()
 end
@@ -366,7 +486,8 @@ local ui
 
 -- The status line's text, whether the button can start a scan, and during a
 -- scan its overall progress (0-1): waiting is the first 30 % (measured: an
--- answer in about 23 s, counted against 25), reading up to 90 %, saving the rest.
+-- answer in about 23 s, counted against 25), the two reads up to 90 % (half
+-- each), saving the rest.
 local WAIT_PART, READ_PART, TYPICAL_WAIT_S = 0.3, 0.6, 25
 function Scan.Status()
     local p = S.phase
@@ -376,8 +497,8 @@ function Scan.Status()
             WAIT_PART * math.min(1, waited / TYPICAL_WAIT_S)
     elseif p == "reading" then
         local done = S.i / S.n
-        return string.format("Reading %d%%: keep the auction house open", math.floor(100 * done)), false,
-            WAIT_PART + READ_PART * done
+        return string.format("Reading %d/2, %d%%: keep the auction house open", S.pass, math.floor(100 * done)),
+            false, WAIT_PART + READ_PART * (S.pass - 1 + done) / 2
     elseif p == "saving" then
         local c = S.commit
         local done = math.min(1, (c.set + c.kept) / math.max(1, S.keys))

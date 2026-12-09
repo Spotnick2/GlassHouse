@@ -172,4 +172,130 @@ twice:Step(nil)
 twice:Finish()
 eq(twice.set, 2, "Finish after Step adds nothing")
 
+
+-- Market stats (docs/PLAN.md "Market stats"): the ranking, the market value, the packing.
+-- An item's auctions ranked in arrival order, with Q their units (or `q`).
+local function market(list, q)
+    local h, sum, total, lowest = {}, 0, 0, nil
+    for _, u in ipairs(list) do total = total + u[2] end
+    local t = Store.Target(q or total)
+    for _, u in ipairs(list) do
+        sum = Store.RankAdd(h, Store.PackSample(u[1], u[2]), t, sum)
+        if not lowest or u[1] < lowest then lowest = u[1] end
+    end
+    return Store.MarketValue(h, sum, t, lowest), h, sum
+end
+eq(Store.Target(1), 1, "T: Q = 1 needs 1 unit")
+eq(Store.Target(20), 3, "  Q = 20 needs 3")
+eq(Store.Target(10627), 1595, "  linen's 10 627 need 1 595")
+eq(market({ { 500, 1 } }), 500, "Q = 1: its unit price")
+eq(market({ { 70, 20 } }), 70, "one auction: its unit price")
+-- 1 at 1g under 199 at 10g: T = 30, 1 + 29 units.
+eq(market({ { 100000, 199 }, { 10000, 1 } }), 97000, "the cheapest 15 %: 1 at 1g and 29 of the 10g stack average 9g 70s")
+-- The dearest kept auction gives only the units still needed: T = 3 of Q = 20.
+local mv, h = market({ { 90, 8 }, { 40, 10 }, { 10, 2 } })
+eq(mv, 20, "  the dearest kept auction gives only what's still needed ((2*10 + 1*40) / 3)")
+eq(#h, 2, "  and the 90c stack isn't kept")
+-- Linen-like: 415 stacks of ~25, the cheapest 15 % runs far past 8 auctions.
+local linen = {}
+for i = 1, 400 do linen[i] = { 20 + math.floor(i / 10), 25 } end
+mv, h = market(linen)
+check(#h > 8 and mv > 20, "a commodity's 15 % spans more than 8 auctions and lies above the lowest")
+eq(#h, 60, "  exactly the 60 stacks that cover T = 1 500")
+-- The same stacks arriving dearest first: the evictions stop at exactly 60.
+local reversed = {}
+for i = 1, 400 do reversed[i] = linen[401 - i] end
+local mvR, hR = market(reversed)
+check(#hR == 60 and mvR == mv, "  arriving dearest first: the same 60 stacks, the same value")
+-- Fewer units than T (the rows changed between the reads): every auction, averaged.
+local gear = {}
+for i = 1, 8 do gear[i] = { 100 * i, 1 } end
+mv, h = market(gear, 200)
+check(mv == 450 and #h == 8, "covering less than T: all of them, averaged")
+-- Codex F1: 56 auctions of 8 192 at 2^37 - 3: the average is the lowest, exactly.
+local dear = {}
+for i = 1, 56 do dear[i] = { Store.MAX_COPPER - 2, 8192 } end
+mv = market(dear)
+eq(mv, Store.MAX_COPPER - 2, "equal prices near 2^37 average to exactly the lowest")
+check(Store.PackStats(mv, Store.MAX_COPPER - 2, 458752, 56) ~= nil, "  and their stats pack")
+-- A count over 65 535 counts as 65 535 (the stated clip).
+eq(Store.PackSample(1, 70000) % 65536, 65535, "a count over 65 535 is clipped in its sample")
+-- Codex F3: a cheap stack arriving last evicts many singles in one row.
+local flood = {}
+for i = 1, 300 do flood[i] = { 50 + i, 1 } end
+flood[301] = { 10, 2000 }
+mv, h = market(flood)
+check(#h == 1 and mv == 10, "a cheap big stack arriving last replaces every single it covers")
+
+-- The heap against a full sort: random streams, ties, oversized stacks.
+math.randomseed(12345)
+local bad = 0
+for trial = 1, 400 do
+    local list, n = {}, math.random(1, 60)
+    for i = 1, n do
+        local count = math.random(1, 10) == 1 and math.random(60000, 80000) or math.random(1, 20)
+        list[i] = { math.random(1, 12) * 5, count }
+    end
+    local total = 0
+    for _, u in ipairs(list) do total = total + u[2] end
+    local q = math.random(1, 3) == 1 and math.random(1, total) or total
+    local t = Store.Target(q)
+    local got = market(list, q)
+    -- Expected: sort the clipped samples, take t units.
+    local sorted = {}
+    for i, u in ipairs(list) do sorted[i] = Store.PackSample(u[1], u[2]) end
+    table.sort(sorted)
+    local taken, cost = 0, 0
+    for _, v in ipairs(sorted) do
+        local c = v % 65536
+        local take = math.min(c, t - taken)
+        taken, cost = taken + take, cost + take * ((v - c) / 65536)
+        if taken >= t then break end
+    end
+    local want = cost / taken
+    if math.abs(got - want) > 1e-9 * want then bad = bad + 1 end
+end
+eq(bad, 0, "the heap's value matches a full sort on 400 random streams")
+
+local function unpackStats(v, lowest) return { Store.UnpackStats(v, lowest) } end
+local v = Store.PackStats(97000, 10000, 200, 2)
+local m = unpackStats(v, 10000)
+check(m[1] == 97213 and m[2] == 200 and m[3] == 2, "9g 70s over 1g decodes to 97 213 (ratio 456), 200 in 2 auctions")
+eq(unpackStats(Store.PackStats(500, 500, 1, 1), 500)[1], 500, "a market at the lowest decodes to it")
+m = unpackStats(Store.PackStats(100 * 200, 100, 5, 2), 100)
+check(m[1] == nil and m[2] == 5 and m[3] == 2, "over ~163x the lowest: saturated, no market value, Q and A kept")
+eq(Store.PackStats(1023 * 1, 1, Store.Q_MAX + 5, Store.A_MAX + 5) <= 2 ^ 53 - 1, true, "  capped Q and A stay in 53 bits")
+eq(Store.PackStats(10 ^ 9, 1, Store.Q_MAX, Store.A_MAX), 2 ^ 53 - 1, "the largest stats number is exactly 2^53 - 1")
+m = unpackStats(Store.PackStats(100, 100, Store.Q_MAX, 3), 100)
+check(m[2] == Store.Q_MAX and m[3] == 3, "Q at its cap keeps an odd A exact")
+eq(Store.PackStats(99, 100, 1, 1), nil, "a market below the lowest doesn't pack")
+
+-- Stats belong to the price's batch.
+local SP = "PvE:Alliance"
+local function statsOf(key) return GH.db.stats[SP] and GH.db.stats[SP][key] end
+local function commitWithStats(t, staging, st)
+    local cm = assert(Store.Begin(SP, staging, { t = t, by = "Karuzo", src = "me" },
+        st and function(key) return st[key] end))
+    cm:Step(nil)
+end
+commitWithStats(9000, { [2589] = 100, [2590] = 50 }, { [2589] = 111, [2590] = 222 })
+check(statsOf(2589) == 111 and statsOf(2590) == 222, "a commit writes each key's stats with its price")
+commitWithStats(8000, { [2589] = 90 }, { [2589] = 333 })
+eq(statsOf(2589), 111, "  an older batch's price loses, and its stats don't replace the newer")
+commitWithStats(9500, { [2590] = 40 }, nil)
+eq(statsOf(2590), nil, "  a newer price without stats clears the old stats")
+local mk, q, a = Store.GetStats(SP, 2589)
+check(q ~= nil, "GetStats reads a key's stats")
+eq(Store.GetStats(SP, 2590), nil, "  and nil without them")
+-- PLAYER_LOGOUT after one slice: Finish writes the remaining keys' stats.
+local many, st = {}, {}
+for i = 1, 3000 do many[60000 + i] = 7; st[60000 + i] = 444 end
+local cm = assert(Store.Begin(SP, many, { t = 9900, by = "Karuzo", src = "me" }, function(key) return st[key] end))
+cm:Step(0.001)
+check(statsOf(63000) == nil or statsOf(60001) == nil, "a slice leaves keys unmerged")
+Store.FinishAll()
+local all = true
+for i = 1, 3000 do if statsOf(60000 + i) ~= 444 then all = false end end
+check(all, "  the logout's Finish writes every remaining key's stats")
+
 done("test_store")

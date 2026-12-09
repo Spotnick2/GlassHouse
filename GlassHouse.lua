@@ -19,8 +19,10 @@ GH.Say = say
 -- released it is a contract: add fields, never repurpose them.
 --   prices[partition][key]  = unitCopper * 65536 + slot
 --   batches[partition][slot] = { t, by, src, gen, n }
+--   stats[partition][itemKey] = ratio * 2^43 + quantity * 2^20 + auctions
 --   gen[partition]          = the partition's generation
 --   lastScan                = time() of our last answered full scan
+--   scanReport              = the last scan's measurements (peakKB, maxMs, rows, keys)
 --   settings                = { tooltip }
 local function initDB()
     if type(GlassHouseDB) ~= "table" then GlassHouseDB = {} end
@@ -28,6 +30,7 @@ local function initDB()
     d.version = d.version or 1
     d.prices = type(d.prices) == "table" and d.prices or {}
     d.batches = type(d.batches) == "table" and d.batches or {}
+    d.stats = type(d.stats) == "table" and d.stats or {}
     d.gen = type(d.gen) == "table" and d.gen or {}
     d.settings = type(d.settings) == "table" and d.settings or {}
     if d.settings.tooltip == nil then d.settings.tooltip = true end
@@ -67,9 +70,22 @@ local function price(arg)
     local item = tonumber(arg) or (arg ~= "" and arg) or nil
     if not item then return say("/gh price <item link or itemID>") end
     local copper, seenAt, exact, source = GH.API.GetPrice(item)
-    if not copper then return say("no price for " .. arg .. ".") end
+    if not copper then
+        -- A name isn't looked up: only a link or an itemID (the owner typed "Linen Cloth").
+        if not tonumber(arg) and not arg:find("item:", 1, true) then
+            return say("/gh price takes an item link (shift-click the item) or an itemID, such as /gh price 2589.")
+        end
+        return say("no price for " .. arg .. ".")
+    end
     say(string.format("%s: %s, seen %s%s (%s)", arg, GH.Money(copper), GH.Ago(seenAt),
         exact and "" or ", the cheapest variant", source))
+    local market, q, a, marketAt = GH.API.GetMarket(item)
+    if q then
+        -- A variant's price can be older than its item's figures (Codex on #23): their age then.
+        local when = marketAt ~= seenAt and string.format(" (the item's, seen %s)", GH.Ago(marketAt)) or ""
+        say(string.format("  market value %s; %d with a buyout in %d auction%s%s.",
+            market and GH.Money(market) or "over 163x the lowest", q, a, a == 1 and "" or "s", when))
+    end
 end
 
 SLASH_GLASSHOUSE1 = "/gh"
