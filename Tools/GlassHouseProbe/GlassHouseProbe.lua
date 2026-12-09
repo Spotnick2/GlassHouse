@@ -1100,6 +1100,36 @@ local function hasOurLine(lines)
     return false
 end
 
+-- The run's settings override lives in memory only (Codex P3 on #29): the
+-- owner's own lines table is swapped out, never edited, and swapped back by
+-- the last step, or at logout (before the SavedVariables are written) if the
+-- run was stopped. A second run keeps the first one's original, so it can
+-- never take an override for the owner's choices.
+local polishOriginal
+local function polishSettings()
+    local GH = global("GlassHouse")
+    return GH, GH and GH.db and GH.db.settings
+end
+local function polishOverride()
+    local GH, s = polishSettings()
+    if not (s and s.lines) then return false end
+    if not polishOriginal then polishOriginal = s.lines end
+    s.lines = { lowest = true, market = true, quantity = true, craft = true, vendor = true, stack = "always" }
+    if GH.Tab and GH.Tab.Refresh then GH.Tab.Refresh() end
+    return true
+end
+local function polishRestore()
+    local GH, s = polishSettings()
+    if not (s and polishOriginal) then return false end
+    s.lines = polishOriginal
+    polishOriginal = nil
+    if GH.Tab and GH.Tab.Refresh then GH.Tab.Refresh() end
+    return true
+end
+local logout = CreateFrame("Frame")
+Probe:RegisterEvents(logout, { "PLAYER_LOGOUT" })
+logout:SetScript("OnEvent", polishRestore)
+
 Probe:Steps("polish", {
     title = "#28 round 3: half gaps, the button under the example, a real gear tooltip",
     { text = "Type /reload, so the auction house tab is built fresh.", reload = true },
@@ -1112,17 +1142,8 @@ Probe:Steps("polish", {
             return false, "waiting for the tab"
         end },
     { text = "Does the example show, with Configure tooltips just under it and the gold rule ending near it?", ask = true },
-    { text = "Turning every Glass House tooltip line on for this run (yours come back at the end).", auto = true, run = function()
-            local GH = global("GlassHouse")
-            local lines = GH and GH.db and GH.db.settings and GH.db.settings.lines
-            if not lines then return "no settings" end
-            DB.polishLines = {}
-            for k, v in pairs(lines) do DB.polishLines[k] = v end
-            lines.lowest, lines.market, lines.quantity, lines.craft, lines.vendor = true, true, true, true, true
-            lines.stack = "always"
-            if GH.Tab and GH.Tab.Refresh then GH.Tab.Refresh() end
-            return "all on"
-        end },
+    { text = "Turning every Glass House tooltip line on for this run (yours come back at the end, or at logout).",
+        auto = true, run = function() return polishOverride() and "all on (in memory only)" or "no settings" end },
     { text = "Hover a piece of gear in your bags that Glass House has a price for (any green with a price).",
         screenshot = "gear", wait = function()
             if not GameTooltip:IsVisible() then return false, "waiting for a tooltip" end
@@ -1146,16 +1167,8 @@ Probe:Steps("polish", {
                 or ("lines still small: " .. table.concat(small, ", "))
         end },
     { text = "Do all of its lines look normal size?", ask = true },
-    { text = "Putting your tooltip settings back.", auto = true, run = function()
-            local GH = global("GlassHouse")
-            local lines = GH and GH.db and GH.db.settings and GH.db.settings.lines
-            if not (lines and DB.polishLines) then return "nothing to put back" end
-            for k in pairs(lines) do lines[k] = nil end
-            for k, v in pairs(DB.polishLines) do lines[k] = v end
-            DB.polishLines = nil
-            if GH.Tab and GH.Tab.Refresh then GH.Tab.Refresh() end
-            return "restored"
-        end },
+    { text = "Putting your tooltip settings back.", auto = true,
+        run = function() return polishRestore() and "restored" or "nothing to put back" end },
 })
 
 --------------------------------------------------------------------------------
@@ -1188,4 +1201,5 @@ NS._test = {
     Probe = Probe, bonusIDs = bonusIDs, pack = pack, unpack = unpack_, key = key, percentile = percentile,
     ruleset = ruleset, serverField = serverField, scan = function() return S end, ah = ah,
     BOUNDARY = BOUNDARY, checkPersisted = checkPersisted, SENTINEL_KEY = SENTINEL_KEY, whisper = whisper,
+    polishOverride = polishOverride, polishRestore = polishRestore,
 }
