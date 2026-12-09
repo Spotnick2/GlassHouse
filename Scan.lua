@@ -175,6 +175,7 @@ end
 -- both reads; measured: a row's price doesn't change when read again).
 local function priced(A, i)
     local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = A.GetReplicateItemInfo(i)
+    if not itemID and S.pass == 1 then S.noItem = S.noItem + 1 end   -- reported: the quantity check (#23)
     if not (itemID and count and buyout and count > 0 and buyout > 0 and itemID < ITEMS) then return nil end
     local unit = math.ceil(buyout / count)
     if unit > Store.MAX_COPPER then return nil end   -- checked before it's counted, not at commit
@@ -288,7 +289,8 @@ local function onSaved()
         GH.db.scanReport = { t = time(), rows = S.n, keys = S.keys, read1KB = math.floor(S.read1KB + 0.5),
             peakKB = math.floor(S.peakKB + 0.5), maxMs = math.floor(S.maxMs * 10 + 0.5) / 10,
             secs = math.floor(secs + 0.5), rankSecs = math.floor(S.rankSecs + 0.5),
-            ranked = S.livePeak, heapMax = S.heapMax, items = S.items }
+            ranked = S.livePeak, heapMax = S.heapMax, items = S.items, skipped = S.skipped,
+            noItem = S.noItem }
     end
     finish(string.format("Saved %d prices", c.set))
     say(msg)
@@ -440,7 +442,7 @@ local function onRows()
     if GH.db then GH.db.lastScan = time() end
     S.phase, S.n, S.i, S.keys, S.skipped, S.noLink, S.staging = "reading", n, 0, 0, 0, 0, {}
     S.pass, S.supply, S.heaps, S.sums, S.maxMs, S.peakKB, S.read1KB = 1, {}, {}, {}, 0, 0, 0
-    S.live, S.livePeak, S.heapMax, S.items, S.rankSecs = 0, 0, 0, 0, 0
+    S.live, S.livePeak, S.heapMax, S.items, S.rankSecs, S.noItem = 0, 0, 0, 0, 0, 0
     worker:SetScript("OnUpdate", readSlice)
     refresh()
 end

@@ -300,6 +300,7 @@ eq(GH.db.stats[P][Store.Key(SWORD, 12718)], nil, "  variants get no stats of the
 check(GH.db.scanReport.heapMax >= 1 and GH.db.scanReport.ranked >= GH.db.scanReport.heapMax,
     "the scan reports the ranked auctions held (at once and in one item)")
 local report = GH.db.scanReport
+check(report.skipped ~= nil and report.noItem ~= nil, "the scan reports the rows it skipped and those without an item")
 check(report and report.rows == #WoW.ah.rows and report.peakKB >= 0 and report.maxMs >= 0,
     "the scan keeps its measurements (rows, memory, longest frame)")
 WoW.fire("AUCTION_HOUSE_CLOSED")
