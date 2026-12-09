@@ -23,7 +23,8 @@ GH.Say = say
 --   gen[partition]          = the partition's generation
 --   lastScan                = time() of our last answered full scan
 --   scanReport              = the last scan's measurements (peakKB, maxMs, rows, keys)
---   settings                = { tooltip }
+--   settings                = { tooltip, lines = { lowest, stack, market, quantity, craft, vendor } }
+--                             lines keeps only what was changed (Tooltip.DEFAULTS)
 local function initDB()
     if type(GlassHouseDB) ~= "table" then GlassHouseDB = {} end
     local d = GlassHouseDB
@@ -34,6 +35,7 @@ local function initDB()
     d.gen = type(d.gen) == "table" and d.gen or {}
     d.settings = type(d.settings) == "table" and d.settings or {}
     if d.settings.tooltip == nil then d.settings.tooltip = true end
+    d.settings.lines = GH.Tooltip.UseDefaults(type(d.settings.lines) == "table" and d.settings.lines or {})
     GH.db = d
 end
 
@@ -43,6 +45,43 @@ local function help()
     say("/gh status: the prices held and the next full scan.")
     say("/gh price <item link or itemID>: one item's price.")
     say("/gh tooltip: prices on tooltips on or off.")
+    say("/gh line: the tooltip's lines; /gh line <name> on/off (stack: off/shift/always).")
+end
+
+-- The tooltip's lines from the chat, until the options window (#14).
+local LINE_NAMES = { "lowest", "stack", "market", "quantity", "craft", "vendor" }
+local function lineCmd(rest)
+    local lines = GH.db.settings.lines
+    local name, value = rest:lower():match("^(%S*)%s*(%S*)$")
+    if not name then   -- more than two words (Codex on #25)
+        return say("/gh line <name> on/off (stack: off/shift/always).")
+    end
+    if name == "" then
+        local parts = {}
+        for _, k in ipairs(LINE_NAMES) do
+            local v = lines[k]
+            parts[#parts + 1] = k .. " " .. (v == true and "on" or v == false and "off" or tostring(v))
+        end
+        say("tooltip lines: " .. table.concat(parts, ", ") .. ".")
+        local _, why = GH.Tooltip.Recipes()
+        if why then say("craft: " .. why .. ".") end
+        return
+    end
+    local known = false
+    for _, k in ipairs(LINE_NAMES) do if k == name then known = true end end
+    if not known then return say("no line " .. name .. ": " .. table.concat(LINE_NAMES, ", ") .. ".") end
+    local v
+    if name == "stack" then
+        if value == "off" or value == "shift" or value == "always" then v = value end
+    elseif value == "on" or value == "off" then
+        v = value == "on"
+    end
+    if v == nil then
+        return say(name == "stack" and "/gh line stack off/shift/always" or ("/gh line " .. name .. " on/off"))
+    end
+    -- Only a change from the default is kept (Tooltip.DEFAULTS).
+    if v == GH.Tooltip.DEFAULTS[name] then lines[name] = nil else lines[name] = v end
+    say("tooltip line " .. name .. ": " .. (v == true and "on" or v == false and "off" or v) .. ".")
 end
 
 local function status()
@@ -103,6 +142,8 @@ SlashCmdList.GLASSHOUSE = function(msg)
         status()
     elseif cmd == "price" then
         price(rest)
+    elseif cmd == "line" or cmd == "lines" then
+        lineCmd(rest)
     elseif cmd == "tooltip" then
         GH.db.settings.tooltip = not GH.db.settings.tooltip
         say("prices on tooltips " .. (GH.db.settings.tooltip and "on." or "off."))

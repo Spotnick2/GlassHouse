@@ -66,6 +66,12 @@ C_Item = {
     end,
     GetItemLinkByGUID = function(guid) return WoW.guidLinks and WoW.guidLinks[guid] end,
     GetItemMaxStackSizeByID = function(id) local it = WoW.items[id]; return it and it.stack end,
+    -- sellPrice is the 11th return (dump); nil until the item is cached (WoW.items[id].sell).
+    GetItemInfo = function(id)
+        local it = WoW.items[id]
+        if not it then return nil end
+        return "Thing", nil, 1, 1, 1, "Type", "Sub", it.stack or 1, "", 134, it.sell
+    end,
 }
 
 -- The auction house's full scan: WoW.ah.rows = { { id, count, buyout, link }, ... };
@@ -103,5 +109,6 @@ TooltipDataProcessor = {
 }
 GameTooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
 
+-- LibStub reads as nil until another addon loads it (LibForeverRecipes comes that way).
 Kit.strict({ GlassHouse = true, GlassHouseDB = true, GlassHouseProbeDB = true, Auctionator = true,
-    AuctionHouseFrame = true })
+    AuctionHouseFrame = true, LibStub = true })
