@@ -6,10 +6,12 @@ manual-changelog:
   filename: CHANGELOG.md
   markup-type: markdown
 
-# No embedded library yet. LibGlass-1.0 (the options panel, milestone 2) and
-# LibAccountSync-1.0 (account sync, milestone 3) come as pinned externals,
-# never `tag: latest`, with their own ignore lines below (the packager skips
-# an external's own .pkgmeta ignores).
+# Libs/LibStub and Libs/LibAHTab are in the repo, not externals: LibAHTab
+# (Auctionator/LibAHTab, MIT) has no tags, and a `commit:` pin builds no file
+# on CurseForge (Buffy v0.1.1-alpha1/-alpha2). Its copy is commit 2ddbec5
+# (revision 5). LibAccountSync-1.0 (account sync, milestone 3) comes as a
+# pinned external, never `tag: latest`, with its own ignore lines below (the
+# packager skips an external's own .pkgmeta ignores).
 #
 # No comment on a value line: the packager's YAML reader keeps it as part of
 # the value.

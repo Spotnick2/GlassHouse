@@ -8,8 +8,7 @@
 dofile("tests/wow_stubs.lua")
 dofile("tests/harness.lua")
 
-AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame", UIParent)
-AuctionHouseFrame.MoneyFrameBorder = CreateFrame("Frame", nil, AuctionHouseFrame)
+WoW.auctionHouse()
 WoW.items[2589] = { class = 7, stack = 20 }
 WoW.ah.rows = { { id = 2589, count = 20, buyout = 2000, link = WoW.link(2589) } }
 
@@ -24,10 +23,7 @@ end
 
 -- A full scan through the button, then a tooltip with its price.
 WoW.fire("AUCTION_HOUSE_SHOW")
-local button
-for _, w in ipairs(WoW.frames) do
-    if w._type == "Button" and w._parent == AuctionHouseFrame then button = w end
-end
+local button = GlassHouse.Scan.SmallControl()
 check(button, "the Full scan button is on the auction house")
 eq(select(2, button:GetPoint(1)), AuctionHouseFrame.MoneyFrameBorder, "  right of the gold")
 button._scripts.OnEnter(button)

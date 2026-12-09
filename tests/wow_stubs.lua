@@ -131,6 +131,41 @@ WoW.templates.WowStyle1DropdownTemplate = function(w)
     function w:GenerateMenu() self._generated = (self._generated or 0) + 1 end
 end
 
+-- Forever's project constants (measured: WOW_PROJECT_ID 18 since 70205, the
+-- porting guide; Blizzard_ProjectConstants/Camelot/ProjectConstants.lua:1).
+-- LibAHTab reads them at load.
+WOW_PROJECT_ID, WOW_PROJECT_MAINLINE, WOW_PROJECT_CAMELOT = 18, 1, 18
+
+-- The tab functions LibAHTab calls (Blizzard_SharedXML/Mainline/
+-- SharedUIPanelTemplates.lua:477, :611, :629): a tab remembers whether it's
+-- selected.
+function PanelTemplates_TabResize(tab) tab._resized = true end
+function PanelTemplates_SelectTab(tab) tab._selected = true end
+function PanelTemplates_DeselectTab(tab) tab._selected = false end
+WoW.templates.AuctionHouseFrameDisplayModeTabTemplate = function() end
+Kit.allowMethods({
+    ["Frame:SetDisplayMode"] = "AuctionHouseFrameMixin:SetDisplayMode, Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseFrame.lua:541",
+    ["Frame:SetTitle"] = "TitledPanelMixin:SetTitle (PortraitFrameTemplate), Blizzard_SharedXML/PortraitFrame.lua:12",
+})
+
+-- The auction house window, as much of it as Glass House and LibAHTab use:
+-- the gold's border, Blizzard's three tabs, the display mode and the title.
+-- Its own tabs' clicks are AuctionHouseFrame:SetDisplayMode(mode), which
+-- LibAHTab hooks to hide its tabs' frames.
+function WoW.auctionHouse()
+    local ah = CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+    AuctionHouseFrame = ah
+    ah.MoneyFrameBorder = CreateFrame("Frame", nil, ah)
+    ah.Tabs = {}
+    for i = 1, 3 do
+        ah.Tabs[i] = CreateFrame("Button", nil, ah)
+        ah.Tabs[i]:SetPoint("BOTTOMLEFT", ah, "BOTTOMLEFT", 80 * i, 0)
+    end
+    function ah:SetDisplayMode(mode) self.displayMode = mode end
+    function ah:SetTitle(title) self.title = title end
+    return ah
+end
+
 -- LibStub reads as nil until another addon loads it (LibForeverRecipes comes that way).
 Kit.strict({ GlassHouse = true, GlassHouseDB = true, GlassHouseProbeDB = true, Auctionator = true,
     AuctionHouseFrame = true, LibStub = true })

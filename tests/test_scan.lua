@@ -3,7 +3,7 @@
 dofile("tests/wow_stubs.lua")
 dofile("tests/harness.lua")
 
-AuctionHouseFrame = CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+WoW.auctionHouse()
 local CLOTH, SWORD, BIG = 2589, 15211, 2 ^ 20
 WoW.items[CLOTH] = { class = 7, stack = 20 }
 WoW.items[SWORD] = { class = 2, stack = 1 }
