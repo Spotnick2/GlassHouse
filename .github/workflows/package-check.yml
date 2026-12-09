@@ -129,9 +129,11 @@ jobs:
           PY
 
       # The zip is what players install, so assert its SHAPE: the TOC, every
-      # Lua file it loads, LICENSE and our Media/*.tga. NOTHING else. When a
-      # library is embedded (milestones 2 and 3), its files join this list and
-      # a step proves the packaged copy is the pinned commit (GlassMail's).
+      # Lua file it loads, LICENSE, each library's own license in Libs/ (MIT
+      # LibAHTab and LibStub are in the repo: LibAHTab has no tags to pin), and
+      # our Media/*.tga. NOTHING else. When an external arrives (LibAccountSync,
+      # milestone 3), its files join this list and a step proves the packaged
+      # copy is the pinned commit (GlassMail's).
       - name: The package is exactly the addon
         run: |
           zip=$(ls .release/*.zip | head -1)
@@ -139,6 +141,7 @@ jobs:
           {
             echo "$ADDON/$ADDON.toc"
             echo "$ADDON/LICENSE"
+            ls Libs/*/LICENSE* 2>/dev/null | sed "s|^|$ADDON/|"
             tr -d '\r' < "$ADDON.toc" | grep -v '^#' | grep '\.lua$' | tr '\\' '/' | sed "s|^|$ADDON/|"
             ls Media/*.tga 2>/dev/null | sed "s|^|$ADDON/|"
           } | sort > expected.txt

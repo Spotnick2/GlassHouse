@@ -15,6 +15,8 @@
   more than the auction house after its cut.
 - **Options**: a Glass House page under Options > AddOns (or `/gh options`), with every tooltip
   line's switch and a live preview of the tooltip beside them.
+- **A Glass House tab in the auction house**: the full scan with a large button and its progress,
+  the last scan's figures (prices saved, auctions read, how long it took), and the options.
 - **Market value and quantity**: each scan also keeps, per item, how many are listed in how many
   auctions, and a market value one cheap auction can't skew (the cheapest 15 % of the quantity).
   `/gh price <item>` shows them.

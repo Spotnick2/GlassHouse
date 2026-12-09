@@ -4,10 +4,11 @@
     The repo keeps "## Version: @project-version@" for the packager; the deployed
     copy gets "dev". The repo copy is never modified.
 
-    No embedded library yet. When LibGlass-1.0 and LibAccountSync-1.0 arrive
-    (milestones 2 and 3), this script resolves them at their .pkgmeta pins
+    Libs\LibStub and Libs\LibAHTab are in the repo and listed in the TOC, so
+    they deploy like the addon's own files. When LibAccountSync-1.0 arrives
+    (milestone 3), this script resolves it at its .pkgmeta pin
     through References\Tools\Use-LibAt.ps1 (-Pin -KeepSet -PassThru), as
-    GlassMail's does, and runs each library's own deploy.ps1 first.
+    GlassMail's does, and runs the library's own deploy.ps1 first.
 
     Usage:
         pwsh Tools/deploy.ps1               # Glass House

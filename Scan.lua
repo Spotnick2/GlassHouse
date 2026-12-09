@@ -294,7 +294,7 @@ local function onSaved()
             peakKB = math.floor(S.peakKB + 0.5), maxMs = math.floor(S.maxMs * 10 + 0.5) / 10,
             secs = math.floor(secs + 0.5), rankSecs = math.floor(S.rankSecs + 0.5),
             ranked = S.livePeak, heapMax = S.heapMax, items = S.items, skipped = S.skipped,
-            noItem = S.noItem }
+            noItem = S.noItem, p = S.p, batchT = S.batchT, set = c.set, added = c.added, noLink = S.noLink }
     end
     finish(string.format("Saved %d prices", c.set))
     say(msg)
@@ -303,8 +303,9 @@ end
 local function startSaving()
     stopWorker()
     S.phase = "saving"
-    local c, why = Store.Begin(S.p, S.staging, { t = GetServerTime(), by = UnitName("player") or "?", src = "me" },
-        statsFor)
+    local batch = { t = GetServerTime(), by = UnitName("player") or "?", src = "me" }
+    S.batchT = batch.t
+    local c, why = Store.Begin(S.p, S.staging, batch, statsFor)
     if not c then return abort("The scan couldn't be saved (" .. tostring(why) .. "). Nothing changed.", "Not saved") end
     S.commit = c
     worker:SetScript("OnUpdate", function()
@@ -477,12 +478,15 @@ events:SetScript("OnEvent", function(_, event)
 end)
 
 --------------------------------------------------------------------------------
--- The button and its status line, in the window's bottom strip right of the
--- gold (MoneyFrameBorder, Blizzard_AuctionHouseFrame.xml): free on every tab,
--- while the strip's right end holds Cancel Auction and the Buyout buttons.
+-- The scan's controls: a button, its status line and a progress bar. One sits
+-- in the window's bottom strip right of the gold (MoneyFrameBorder,
+-- Blizzard_AuctionHouseFrame.xml): free on every tab, while the strip's right
+-- end holds Cancel Auction and the Buyout buttons. The Glass House tab has a
+-- large one (Tab.lua). Every control shows the same state.
 --------------------------------------------------------------------------------
 
-local ui
+local ui                                   -- the small one by the gold
+local controls = {}
 
 -- The status line's text, whether the button can start a scan, and during a
 -- scan its overall progress (0-1): waiting is the first 30 % (measured: an
@@ -524,33 +528,38 @@ function Scan.Status()
     return text, wait <= 0
 end
 
-function Scan.UpdateUI()
-    if not ui then return end
-    local text, can, progress = Scan.Status()
+local function updateControl(c, text, can, progress)
     local p = S.phase
     if p == "waiting" or p == "reading" then
-        ui:SetText("Cancel")
-        ui:SetEnabled(true)
+        c:SetText("Cancel")
+        c:SetEnabled(true)
     elseif p == "saving" then
-        ui:SetText("Saving...")
-        ui:SetEnabled(false)
+        c:SetText("Saving...")
+        c:SetEnabled(false)
     else
         -- Grey while the server won't answer, with the time left on it.
         local wait = Scan.WaitIn()
-        ui:SetText(wait > 0 and clock(wait) or "Full scan")
-        ui:SetEnabled(can)
+        c:SetText(wait > 0 and clock(wait) or c.idleText)
+        c:SetEnabled(can)
     end
-    if GameTooltip:GetOwner() == ui and GameTooltip:IsShown() then Scan.ShowTooltip(ui) end
+    if GameTooltip:GetOwner() == c and GameTooltip:IsShown() then Scan.ShowTooltip(c) end
     if progress then
-        ui.status:Hide()
-        ui.bar:SetValue(progress)
-        ui.bar.text:SetText(text)
-        ui.bar:Show()
+        c.status:Hide()
+        c.bar:SetValue(progress)
+        c.bar.text:SetText(text)
+        c.bar:Show()
     else
-        ui.bar:Hide()
-        ui.status:SetText(text)
-        ui.status:Show()
+        c.bar:Hide()
+        c.status:SetText(text)
+        c.status:Show()
     end
+end
+
+function Scan.UpdateUI()
+    if #controls == 0 then return end
+    local text, can, progress = Scan.Status()
+    for _, c in ipairs(controls) do updateControl(c, text, can, progress) end
+    if GH.Tab then GH.Tab.Update() end
 end
 
 -- The button's tooltip: when the saved prices were scanned, when the next
@@ -589,12 +598,56 @@ function Scan.ShowTooltip(owner)
     tt:Show()
 end
 
+local function onClick()
+    local ok, why
+    if S.phase == "idle" then
+        ok, why = Scan.Start()
+        if not ok then say("can't scan: " .. why) end
+    else
+        ok, why = Scan.Cancel()
+        if not ok then say("can't cancel: " .. why) end
+    end
+end
+
+-- A new control on `parent`: the button (w x h, saying `idleText` when a scan
+-- can start), its status line right of it, and the bar (barW x barH) in the
+-- status line's place during a scan. The caller places the button.
+function Scan.NewControl(parent, w, h, barW, barH, idleText)
+    local c = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    c:SetSize(w, h)
+    c:SetMotionScriptsWhileDisabled(true)   -- its tooltip shows while it's grey too
+    c.idleText = idleText
+    c:SetText(idleText)
+    c.status = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    c.status:SetPoint("LEFT", c, "RIGHT", 8, 0)
+    local bar = CreateFrame("StatusBar", nil, c)
+    bar:SetSize(barW, barH)
+    bar:SetPoint("LEFT", c, "RIGHT", 8, 0)
+    bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+    bar:SetStatusBarColor(0.5, 0.83, 1)
+    bar:SetMinMaxValues(0, 1)
+    local bg = bar:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(bar)
+    bg:SetColorTexture(0, 0, 0, 0.5)
+    bar.text = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    bar.text:SetPoint("CENTER", bar, "CENTER", 0, 0)
+    bar:Hide()
+    c.bar = bar
+    c:SetScript("OnClick", onClick)
+    c:SetScript("OnEnter", Scan.ShowTooltip)
+    c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    controls[#controls + 1] = c
+    return c
+end
+
+-- The small control by the gold (nil before the auction house first opened).
+function Scan.SmallControl() return ui end
+
 function Scan.ShowUI()
     if not ui then
         local parent = rawget(_G, "AuctionHouseFrame")
         if not parent then return end
-        ui = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-        ui:SetSize(100, 22)
+        ui = Scan.NewControl(parent, 100, 22, 260, 16, "Full scan")
         local gold = parent.MoneyFrameBorder
         if gold then
             ui:SetPoint("LEFT", gold, "RIGHT", 8, 0)
@@ -603,36 +656,6 @@ function Scan.ShowUI()
         end
         -- Above the window's own frames (its tabs, insets), so nothing covers the status.
         ui:SetFrameLevel(parent:GetFrameLevel() + 20)
-        ui:SetMotionScriptsWhileDisabled(true)   -- its tooltip shows while it's grey too
-        ui:SetText("Full scan")
-        ui.status = ui:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        ui.status:SetPoint("LEFT", ui, "RIGHT", 8, 0)
-        -- The progress bar, in the status line's place during a scan.
-        local bar = CreateFrame("StatusBar", nil, ui)
-        bar:SetSize(260, 16)
-        bar:SetPoint("LEFT", ui, "RIGHT", 8, 0)
-        bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-        bar:SetStatusBarColor(0.5, 0.83, 1)
-        bar:SetMinMaxValues(0, 1)
-        local bg = bar:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints(bar)
-        bg:SetColorTexture(0, 0, 0, 0.5)
-        bar.text = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        bar.text:SetPoint("CENTER", bar, "CENTER", 0, 0)
-        bar:Hide()
-        ui.bar = bar
-        ui:SetScript("OnClick", function()
-            local ok, why
-            if S.phase == "idle" then
-                ok, why = Scan.Start()
-                if not ok then say("can't scan: " .. why) end
-            else
-                ok, why = Scan.Cancel()
-                if not ok then say("can't cancel: " .. why) end
-            end
-        end)
-        ui:SetScript("OnEnter", Scan.ShowTooltip)
-        ui:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end
     if ui.ticker then ui.ticker:Cancel() end
     ui.ticker = C_Timer.NewTicker(0.25, Scan.UpdateUI)

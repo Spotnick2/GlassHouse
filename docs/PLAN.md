@@ -232,15 +232,22 @@ because of it:
 **Measured at rest (2026-12-08):** 1.8 MB in game (`GetAddOnMemoryUsage`, garbage included) for
 23 317 prices from one scan, against the ≤ ~3 MB target. That leaves ~1.2 MB for everything below.
 
-**The tab.** LibAHTab-1-0 (MIT, TheMouseNest/LibAHTab, revision 5; Auctionator and TSM embed it,
-and it handles Forever's `WOW_PROJECT_CAMELOT`) is embedded as a pinned external. Glass House calls
+**The tab.** LibAHTab-1-0 (MIT, Auctionator/LibAHTab, revision 5; Auctionator and TSM embed it,
+and it handles Forever's `WOW_PROJECT_CAMELOT`) is in the repo, in `Libs/LibAHTab` at commit
+2ddbec5, with LibStub in `Libs/LibStub`. It isn't a `.pkgmeta` external: its repo has no tags,
+and a `commit:` pin builds no file on CurseForge. Glass House calls
 `CreateTab("GlassHouse", frame, "Glass House")` at the first `AUCTION_HOUSE_SHOW`. LibStub shares
 a copy another addon already loaded. The tab holds:
-- the scan: a large button, the bar, Cancel, the last scan's summary (prices, items, variants,
-  auctions read, gear rows without a link);
+- the scan: a large button, the bar, Cancel (the same control as the small one, built by
+  `Scan.NewControl`), and the last scan's summary: when, prices saved for this market, then this
+  account's own last scan in that market (auctions read, items, prices updated, time taken, gear
+  rows without a link);
+- an Options button to the options page. Settings has no panel area, so it opens over the auction
+  house without closing it, and a scan keeps running (UIParentPanelManager.lua:890);
 - later, sync and guild status (M3, M5).
 
-The small button by the gold stays until the owner decides.
+The small button by the gold stays, hidden while the tab shows (the same control twice on one
+screen).
 
 **The options panel.** One page under Options → AddOns → Glass House (the owner's choice,
 2026-12-09, over the LibGlass window this plan first had): Blizzard's own widgets, no LibGlass to
