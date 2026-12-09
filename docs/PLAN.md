@@ -254,7 +254,7 @@ are `GH.db.settings.lines`:
 | Lowest price, with its age | on | `Auction (3 h ago)  12g 34s` |
 | Stack price | with Shift (off / Shift / always) | `  a stack of 20  246g 80s` |
 | Market value | off | `Market value  13g 10s` |
-| Quantity and auctions | off | `212 available in 14 auctions` |
+| Quantity and auctions | off | `212 with a buyout in 14 auctions` |
 | Craft cost and profit | off | `Craft cost 8g 02s · profit 3g 70s` |
 | AH vs vendor | off | `Vendor 1g 50s (more than the AH's 1g 20s after the cut)` |
 
@@ -355,7 +355,9 @@ choose to embed it and accept ~4 MB.
 
 **AH vs vendor.** The vendor price is `C_Item.GetItemInfo`'s `sellPrice` (index 11; nil until
 cached, then the line waits; 0 means it can't be sold, no line). It's set against
-`lowest × 0.95`, and "vendor it" shows when the vendor pays more. #15's posting guard reads the
+`lowest × 0.95`. The line shows **only when the vendor pays more**: the client already shows its
+own "Sell Price" line (`GameTooltip_OnTooltipAddMoney`, wow-ui-source), so the line would otherwise
+repeat it. #15's posting guard reads the
 same comparison.
 
 **Which auction house (Codex on #19; settled 2026-12-08).** The goblin houses are a separate market.
