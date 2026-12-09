@@ -357,11 +357,12 @@ local function readWork(t0)
 end
 
 -- The whole frame is timed, the reads' ends included: the memory reading and
--- the save's start count toward the longest frame (Codex on #23).
+-- the save's start count toward the longest frame (Codex on #23). A save the
+-- store refused has already reset the scan: nothing left to time.
 local function readSlice()
-    local t0 = debugprofilestop()
+    local t0, scan = debugprofilestop(), S
     readWork(t0)
-    timed(t0)
+    if S == scan then timed(t0) end
 end
 
 --------------------------------------------------------------------------------

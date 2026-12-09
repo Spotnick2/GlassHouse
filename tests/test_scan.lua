@@ -414,4 +414,23 @@ saidV = table.concat(newChat(), " | ")
 check(saidV:find("with a buyout in 1 auction.", 1, true) and not saidV:find("the item's, seen", 1, true),
     "  for the item itself, one age")
 
+-- Codex on #23: the store refusing the save on the read's last frame ends the
+-- scan cleanly, with no error from timing the frame afterwards.
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+WoW.ah.rows = { { id = 90001, count = 1, buyout = 5 } }
+local realBegin = Store.Begin
+Store.Begin = function() return nil, "no free batch slot" end
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+newChat()
+local okTicks, err = pcall(function() for _ = 1, 4 do WoW.tick() end end)
+Store.Begin = realBegin
+check(okTicks, "a refused save raises no error: " .. tostring(err))
+eq(Scan.Phase(), "idle", "  the scan ends")
+check(table.concat(newChat(), " | "):find("couldn't be saved (no free batch slot)", 1, true), "  and says why")
+eq(priceOf(90001), nil, "  nothing saved")
+WoW.fire("AUCTION_HOUSE_CLOSED")
+
 done("test_scan")
