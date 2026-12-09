@@ -125,9 +125,11 @@ Settings = {
 Kit.allowMethods({
     ["Button:SetupMenu"] = "DropdownButtonMixin:SetupMenu, Blizzard_Menu/DropdownButton.lua:237",
     ["Button:GenerateMenu"] = "DropdownButtonMixin:GenerateMenu, Blizzard_Menu/DropdownButton.lua:255",
+    ["Button:SetTooltip"] = "DropdownSelectionTextMixin:SetTooltip, Blizzard_Menu/MenuTemplates.lua:887",
 })
 WoW.templates.WowStyle1DropdownTemplate = function(w)
     function w:SetupMenu(generator) self._setupMenu = generator end
+    function w:SetTooltip(fn) self._tooltipFunc = fn end
     function w:GenerateMenu() self._generated = (self._generated or 0) + 1 end
 end
 

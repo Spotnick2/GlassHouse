@@ -209,6 +209,10 @@ recipes[3000] = { makes = BOLT, yield = 1, reagents = { CLOTH, 1, THREAD, 1 } }
 l = tooltipFor(BOLT, BOLT)
 check(has(l, "Craft cost · each = at least " .. M(20)) and has(l, "1 reagent unpriced: no profit shown")
     and not has(l, "Profit") and not has(l, "Loss"), "a cheaper maker with an unpriced reagent: its lower bound, no profit")
+lines.lowest = false
+l = tooltipFor(BOLT, BOLT)
+check(has(l, "at least") and not has(l, "Seen"), "  alone, it shows no age: the bolt's own price isn't used (Codex on #29)")
+lines.lowest = nil
 -- Two partial makers: the cheaper one's bound (each 1 thread unpriced).
 recipes[3001] = { makes = BOLT, yield = 1, reagents = { CLOTH, 3, THREAD, 1 } }
 recipes[3000].reagents = { CLOTH, 4, THREAD, 1 }

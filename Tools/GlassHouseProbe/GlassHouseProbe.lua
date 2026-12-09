@@ -8,6 +8,8 @@
 --   /fp steps house market   is an auction posted on another server / faction in this scan?
 --   /fp steps house whisper  does a whisper from another ruleset / faction arrive?
 --   /fp steps house guild    the guild's server fields, and a cross-server invite
+--   /fp steps house preview  #28: each Glass House preview tooltip's state after it's drawn,
+--                            and a frame later (the tab's example didn't show at first)
 --
 -- Other players' names and messages are never saved: owners and senders are kept as
 -- shapes, except a whisper that carries the test word, which is the owner's own.
@@ -843,6 +845,93 @@ Probe:Steps("guild", {
 })
 
 --------------------------------------------------------------------------------
+-- #28: the tab's example tooltip didn't show until the options page had been
+-- opened once (a second draw). Each GlassHouse.Tooltip.Preview call is
+-- recorded: the limits it was given, what its anchor and owner measured, and
+-- the tooltip's state right after and a frame later. Saved in DB.preview.
+--------------------------------------------------------------------------------
+
+local function tipState(tip)
+    local ok, s = pcall(function()
+        return {
+            shown = tip:IsShown(), visible = tip:IsVisible(), scale = num(tip:GetScale()),
+            w = num(tip:GetWidth()), h = num(tip:GetHeight()), points = num(tip:GetNumPoints()),
+            alpha = num(tip:GetEffectiveAlpha()), left = num(tip:GetLeft()), top = num(tip:GetTop()),
+            lines = num(tip:NumLines()), strata = plain(tip:GetFrameStrata()), level = num(tip:GetFrameLevel()),
+        }
+    end)
+    return ok and s or { err = tostring(s) }
+end
+local function stateLine(s)
+    if s.err then return "error " .. s.err end
+    return string.format("shown=%s visible=%s scale=%s size=%sx%s points=%s alpha=%s at=%s,%s lines=%s %s/%s",
+        tostring(s.shown), tostring(s.visible), tostring(s.scale), tostring(s.w), tostring(s.h),
+        tostring(s.points), tostring(s.alpha), tostring(s.left), tostring(s.top), tostring(s.lines),
+        tostring(s.strata), tostring(s.level))
+end
+
+local previewHooked = false
+local function hookPreview()
+    if previewHooked then return true end
+    local GH = global("GlassHouse")
+    if not (type(GH) == "table" and type(GH.Tooltip) == "table" and type(GH.Tooltip.Preview) == "function") then
+        return false
+    end
+    hooksecurefunc(GH.Tooltip, "Preview", function(tip, owner, anchor, shift, maxW, maxH)
+        if not DB then return end
+        local rec = {
+            name = tip:GetName(), t = GetTime(), shift = shift and true or false,
+            maxW = num(maxW), maxH = num(maxH),
+            anchorTop = num(anchor and anchor:GetTop()), anchorW = num(anchor and anchor:GetWidth()),
+            ownerBottom = num(owner and owner:GetBottom()), ownerVisible = owner and owner:IsVisible() or false,
+            after = tipState(tip),
+        }
+        DB.preview = DB.preview or {}
+        table.insert(DB.preview, rec)
+        while #DB.preview > 40 do table.remove(DB.preview, 1) end
+        say(string.format("PREVIEW %s maxW=%s maxH=%s anchorTop=%s ownerBottom=%s | after: %s", tostring(rec.name),
+            tostring(rec.maxW), tostring(rec.maxH), tostring(rec.anchorTop), tostring(rec.ownerBottom),
+            stateLine(rec.after)))
+        C_Timer.After(0, function()
+            rec.nextFrame = tipState(tip)
+            say("PREVIEW " .. tostring(rec.name) .. " | a frame later: " .. stateLine(rec.nextFrame))
+        end)
+    end)
+    previewHooked = true
+    return true
+end
+
+local function tabRecords()
+    local n = 0
+    for _, r in ipairs(DB and DB.preview or {}) do
+        if r.name == "GlassHouseTabPreview" and r.nextFrame then n = n + 1 end
+    end
+    return n
+end
+
+Probe:Steps("preview", {
+    title = "#28: why the tab's example tooltip doesn't show at first",
+    { text = "Type /reload, so the auction house tab is built fresh.", reload = true },
+    { text = "Watching Glass House's previews.", auto = true, run = function()
+            DB.preview = {}
+            return hookPreview() and "watching" or "Glass House isn't loaded"
+        end },
+    { text = "Open the auction house and click the Glass House tab. Don't open the options yet.",
+        screenshot = "tab-first", wait = function()
+            if tabRecords() >= 1 then return true end
+            return false, "waiting for the tab"
+        end },
+    { text = "Does the example tooltip show on the tab?", ask = true },
+    { text = "Click Configure tooltips, close the options with Escape, then press Done here.",
+        screenshot = "tab-after-options", wait = function()
+            local settings = global("SettingsPanel")
+            if tabRecords() >= 2 and not (settings and settings:IsShown()) then return true end
+            return false, "waiting for the options to close"
+        end },
+    { text = "Does the example tooltip show on the tab now?", ask = true },
+})
+
+--------------------------------------------------------------------------------
 -- Boot
 --------------------------------------------------------------------------------
 
@@ -863,6 +952,7 @@ boot:SetScript("OnEvent", function(_, _, name)
     local list = { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE" }
     for _, e in ipairs(THROTTLE_EVENTS) do list[#list + 1] = e end
     Probe:RegisterEvents(events, list)
+    hookPreview()   -- GlassHouse loads first (its name sorts first); the step tries again
     say(string.format("loaded (%d loads; SavedVariables in %.1f ms, %s prices). /fp house for the commands",
         DB.loads, ms, tostring(DB.pricesKeys or 0)))
 end)

@@ -106,6 +106,11 @@ local root = { CreateRadio = function(_, label, isSelected, setSelected)
 end }
 dd._setupMenu(dd, root)
 eq(#radios, 3, "  three choices")
+check(not (dd._scripts and (dd._scripts.OnEnter or dd._scripts.OnLeave)),
+    "  its own hover handlers kept (no OnEnter/OnLeave of ours)")
+local ddTip = CreateFrame("GameTooltip", nil, UIParent)
+dd._tooltipFunc(ddTip)
+check(table.concat(ddTip._lines or {}, " "):find("times a full stack", 1, true), "  its details through SetTooltip")
 check(radios[1].label == "Never" and radios[2].label == "With Shift" and radios[3].label == "Always", "  Never, With Shift, Always")
 check(radios[2].isSelected() and not radios[3].isSelected(), "  With Shift selected by default")
 radios[3].set()

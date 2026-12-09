@@ -77,12 +77,15 @@ Tab.rows.scans.hover._scripts.OnLeave(Tab.rows.scans.hover)
 Tab.preview:SetFrameStrata("TOOLTIP")       -- GameTooltipTemplate's own strata
 Tab.Refresh()
 eq(Tab.preview:GetFrameStrata(), Tab.frame:GetFrameStrata(), "  the example in the tab's strata, under the Settings window")
-GH.db.settings.lines.market = true
-GH.Options.Refresh()                 -- not built yet: does nothing
-Tab.Refresh()
-check(tipText(Tab.preview):find("Market value", 1, true), "  a settings change redraws it")
-GH.db.settings.lines.market = nil
-Tab.Refresh()
+-- /gh line and /gh tooltip before the options page was ever built (Codex on #29).
+check(GH.Options.controls == nil, "the options page not built yet")
+SlashCmdList.GLASSHOUSE("line market on")
+check(tipText(Tab.preview):find("Market value", 1, true), "  /gh line redraws the tab's example")
+SlashCmdList.GLASSHOUSE("tooltip")
+check(tipText(Tab.preview):find("Prices on tooltips are off.", 1, true), "  and /gh tooltip")
+SlashCmdList.GLASSHOUSE("tooltip")
+SlashCmdList.GLASSHOUSE("line market off")
+check(not tipText(Tab.preview):find("Market value", 1, true), "  back off")
 -- A switch on the options page, opened from the tab, redraws the tab's example.
 GH.Options.panel:Show()
 local quantity

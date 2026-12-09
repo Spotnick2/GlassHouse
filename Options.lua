@@ -179,7 +179,13 @@ local function build()
             root:CreateRadio(m[2], function() return lines().stack == m[1] end, function() setLine("stack", m[1]) end)
         end
     end)
-    details(dd, DETAILS.stack[1], DETAILS.stack[2])
+    -- Its details through the dropdown's own tooltip hook: its OnEnter and
+    -- OnLeave keep the arrow's hover state (DropdownSelectionTextMixin,
+    -- Blizzard_Menu/MenuTemplates.lua:875-906; Codex on #29).
+    dd:SetTooltip(function(tooltip)
+        tooltip:AddLine(DETAILS.stack[1], 1, 1, 1)
+        tooltip:AddLine(DETAILS.stack[2], nil, nil, nil, true)
+    end)
     controls.stack, controls.stackText = dd, stackText
     y = y - ROW - 14
 
@@ -235,6 +241,9 @@ end
 -- The switches from the settings, the craft switch greyed without the
 -- library, and the preview redrawn.
 function Options.Refresh()
+    -- The tab's example first: /gh line and /gh tooltip come here before the
+    -- page was ever built (Codex on #29).
+    if GH.Tab then GH.Tab.Refresh() end
     if not (panel and controls) then return end
     local on = GH.db.settings.tooltip and true or false
     local recipes, why = GH.Tooltip.Recipes()
@@ -265,7 +274,6 @@ function Options.Refresh()
         rh > 0 and rh - 54 - 30 or nil)
     Options.note:SetText((Options.previewShift and "Preview: Shift held." or "Preview: Normal.")
         .. " Prices are illustrative.")
-    if GH.Tab then GH.Tab.Refresh() end
 end
 
 -- Once, at login: the page and its category.

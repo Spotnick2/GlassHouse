@@ -219,10 +219,13 @@ function Tooltip.Render(tooltip, v, lines, shift)
     local craft = v.craft
     if lines.craft and craft then
         begin()
+        -- A partial cost comes from the reagents' prices alone: the item's own
+        -- price, and its age in the footer, only with a profit (Codex on #29).
         if craft.partial then
             row(tooltip, "Craft cost · each", "at least " .. GH.Money(craft.cost))
             row(tooltip, plural(craft.unpriced, "reagent") .. " unpriced: no profit shown", nil, nil, MUTED)
         else
+            pricesShown = true
             row(tooltip, "Craft cost · each", GH.Money(craft.cost))
             local profit = math.floor(v.copper * CUT) - craft.cost
             if profit >= 0 then
@@ -231,7 +234,6 @@ function Tooltip.Render(tooltip, v, lines, shift)
                 row(tooltip, "Loss after AH cut", GH.Money(-profit), LOSS)
             end
         end
-        pricesShown = true
     end
     close()
     -- Only when the vendor pays more: the client shows its own sell price.
