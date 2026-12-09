@@ -8,6 +8,11 @@
 -- partition's generation it belongs to, and how many prices point at it. A
 -- batch goes when its last price is replaced.
 --
+-- GlassHouseDB.stats[partition][itemKey] = one number per item (base keys only,
+-- docs/PLAN.md "Market stats"): ratio * 2^43 + quantity * 2^20 + auctions. The
+-- market value is the item's own lowest price * 1.005^ratio. Stats belong to
+-- the price's batch: written or cleared with the price, kept when it's kept.
+--
 -- Every change to a partition goes through its writer, one at a time: a commit
 -- writes its batch record first, merges its prices a slice at a time (readers
 -- may see old and new prices side by side, each with a valid batch), then bumps
@@ -41,6 +46,57 @@ end
 function Store.Unpack(v)
     local slot = v % SLOTS
     return (v - slot) / SLOTS, slot
+end
+
+-- Market stats (docs/PLAN.md "Market stats"). A sampled auction is one number,
+-- unit * 2^16 + min(count, 65535); the 8 cheapest of an item are kept sorted.
+local SAMPLE_COUNT = 65536
+local Q_MAX, A_MAX = 2 ^ 23 - 1, 2 ^ 20 - 1
+local Q_UNIT, RATIO_UNIT = 2 ^ 20, 2 ^ 43
+local RATIO_STEP, SATURATED = math.log(1.005), 1023
+Store.SAMPLES, Store.Q_MAX, Store.A_MAX = 8, Q_MAX, A_MAX
+
+function Store.PackSample(unit, count)
+    return unit * SAMPLE_COUNT + (count < SAMPLE_COUNT - 1 and count or SAMPLE_COUNT - 1)
+end
+
+-- The market value of an item listed Q units in all, from its cheapest
+-- auctions (sorted packed samples): the average unit price of its cheapest
+-- 15 % (T = ceil(3Q/20) units, the last auction giving only what's still
+-- needed); all the samples' average when they hold fewer than T.
+function Store.MarketValue(samples, q)
+    local want = math.max(1, math.ceil(3 * q / 20))
+    local taken, cost = 0, 0
+    for i = 1, #samples do
+        local v = samples[i]
+        local count = v % SAMPLE_COUNT
+        local take = math.min(count, want - taken)
+        taken, cost = taken + take, cost + take * ((v - count) / SAMPLE_COUNT)
+        if taken >= want then break end
+    end
+    if taken == 0 then return nil end
+    return cost / taken
+end
+
+-- The saved stats number, or nil when out of range. q and a are capped.
+function Store.PackStats(market, lowest, q, a)
+    if not (market and lowest and lowest > 0 and market >= lowest) then return nil end
+    local ratio = math.floor(math.log(market / lowest) / RATIO_STEP + 0.5)
+    if ratio > SATURATED then ratio = SATURATED end
+    q = math.min(q, Q_MAX)
+    a = math.min(a, A_MAX)
+    return ratio * RATIO_UNIT + q * Q_UNIT + a
+end
+
+-- market (whole copper; nil when saturated, over ~163x the lowest), quantity, auctions.
+function Store.UnpackStats(v, lowest)
+    local ratio = math.floor(v / RATIO_UNIT)
+    local rest = v - ratio * RATIO_UNIT
+    local q = math.floor(rest / Q_UNIT)
+    local a = rest - q * Q_UNIT
+    local market
+    if ratio < SATURATED and lowest then market = math.floor(lowest * 1.005 ^ ratio + 0.5) end
+    return market, q, a
 end
 
 -- The key of an item (bonusID nil or 0) or of one of its variants: the
@@ -161,9 +217,10 @@ local function tables(p, create)
     if create then
         d.prices[p] = d.prices[p] or {}
         d.batches[p] = d.batches[p] or {}
+        d.stats[p] = d.stats[p] or {}
         d.gen[p] = d.gen[p] or 0
     end
-    return d.prices[p], d.batches[p]
+    return d.prices[p], d.batches[p], d.stats[p]
 end
 
 -- copper, batch for one key of a partition, or nil.
@@ -173,6 +230,18 @@ function Store.Get(p, key)
     if not v then return nil end
     local copper, slot = Store.Unpack(v)
     return copper, batches[slot]
+end
+
+-- market, quantity, auctions, batch of an item key, from its stats and its
+-- own lowest price; nil without stats. market is nil when saturated.
+function Store.GetStats(p, key)
+    local _, _, stats = tables(p)
+    local v = stats and key and stats[key]
+    if not v then return nil end
+    local lowest, b = Store.Get(p, key)
+    if not lowest then return nil end
+    local market, q, a = Store.UnpackStats(v, lowest)
+    return market, q, a, b
 end
 
 -- The newest batch of a partition, or nil.
@@ -221,24 +290,27 @@ local Commit = {}
 Commit.__index = Commit
 
 -- A commit of `staging` (key -> unit copper) as one batch { t, by, src }.
--- Returns it, or nil and why. Step it with :Step(ms) until it returns true.
-function Store.Begin(p, staging, batch)
+-- statsFor(key, copper), optional, gives a key's stats number or nil; it's
+-- called only when that key's price wins. Returns the commit, or nil and why.
+-- Step it with :Step(ms) until it returns true.
+function Store.Begin(p, staging, batch, statsFor)
     if active[p] then return nil, "busy" end
-    local prices, batches = tables(p, true)
+    local prices, batches, stats = tables(p, true)
     local slot = freeSlot(batches)
     if not slot then return nil, "no free batch slot" end
     local gen = db().gen[p] + 1
     -- (1) the batch record first, its generation not yet the partition's.
     local record = { t = batch.t, by = batch.by, src = batch.src, gen = gen, n = 0 }
     batches[slot] = record
-    local c = setmetatable({ p = p, prices = prices, batches = batches, staging = staging, slot = slot,
-        record = record, gen = gen, set = 0, kept = 0, added = 0 }, Commit)
+    local c = setmetatable({ p = p, prices = prices, batches = batches, stats = stats, statsFor = statsFor,
+        staging = staging, slot = slot, record = record, gen = gen, set = 0, kept = 0, added = 0 }, Commit)
     active[p] = c
     return c
 end
 
 -- Merges one price. The newer batch wins; the loser's count goes down, and
--- a batch with no price left is dropped.
+-- a batch with no price left is dropped. The key's stats go with its price:
+-- written (or cleared, when the commit has none for it) only where it wins.
 function Commit:Merge(key, copper)
     local packed = Store.Pack(copper, self.slot)
     if not packed then return end
@@ -255,6 +327,7 @@ function Commit:Merge(key, copper)
         self.added = self.added + 1
     end
     self.prices[key] = packed
+    self.stats[key] = self.statsFor and self.statsFor(key, copper) or nil
     self.record.n = self.record.n + 1
     self.set = self.set + 1
 end

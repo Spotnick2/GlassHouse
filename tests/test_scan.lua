@@ -250,4 +250,52 @@ for _ = 1, 5 do WoW.tick() end
 eq(Scan.Phase(), "idle", "the save ends with the auction house closed")
 eq(priceOf(50300), 3, "  with every price in")
 
+
+-- Market stats from a real read: the cheapest 8 kept, quantity and auctions.
+WoW.fire("AUCTION_HOUSE_SHOW")
+WoW.epoch = WoW.epoch + 16 * 60
+local CANDLE, FLOOD = 17020, 3575
+WoW.items[CANDLE] = { class = 15, stack = 20 }
+WoW.items[FLOOD] = { class = 7, stack = 20 }
+WoW.ah.rows = {}
+-- 12 candle auctions, out of order, ties at the 8th: units 5..16 with stacks of 2.
+local units = { 16, 9, 5, 14, 7, 12, 6, 11, 8, 13, 10, 15 }
+for i, u in ipairs(units) do WoW.ah.rows[i] = { id = CANDLE, count = 2, buyout = 2 * u } end
+WoW.ah.rows[#WoW.ah.rows + 1] = { id = CANDLE, count = 1, buyout = 12 }   -- a tie with the 8th's price, smaller stack
+-- 60 single auctions in a shuffled order (units 100..6000): T = 9 is more than 8
+-- auctions hold, so the value is the 8 cheapest's average, 450 (9 would give
+-- 500, a different ratio), and only if the array keeps exactly the 8 cheapest.
+local TORCH = 6183
+WoW.items[TORCH] = { class = 15, stack = 20 }
+local order = {}
+for i = 1, 60 do order[i] = 100 * (((i * 37) % 60) + 1) end
+for _, u in ipairs(order) do WoW.ah.rows[#WoW.ah.rows + 1] = { id = TORCH, count = 1, buyout = u } end
+-- A huge quantity: Q capped while staging, so an odd A stays exact (uncapped,
+-- 9e9 units * 2^20 is past 2^53 and A's low bit is lost: Codex F8).
+for i = 1, 3 do WoW.ah.rows[#WoW.ah.rows + 1] = { id = FLOOD, count = 3000000000, buyout = 3000000000 } end
+WoW.ah.rows[#WoW.ah.rows + 1] = { id = SWORD, count = 1, buyout = 1234, link = WoW.link(SWORD, { 12718 }) }
+Scan.Start()
+WoW.ah.live = true
+WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
+for _ = 1, 10 do WoW.tick() end
+eq(Scan.Phase(), "idle", "a scan with market stats is saved")
+local API = GH.API
+local mv, mq, ma = API.GetMarket(CANDLE)
+-- Q = 25, T = 4: the two cheapest stacks (5, 5, 6, 6) average 5.5 -> ratio 19 -> 5.5 copper rounded.
+check(mq == 25 and ma == 13, "quantity 25 in 13 auctions")
+eq(mv, math.floor(5 * 1.005 ^ 19 + 0.5), "  the market value is the cheapest 15 %'s, decoded")
+local tv, tq, ta = API.GetMarket(TORCH)
+check(tq == 60 and ta == 60, "60 single auctions")
+eq(tv, math.floor(100 * 1.005 ^ math.floor(math.log(450 / 100) / math.log(1.005) + 0.5) + 0.5),
+    "  the market value is the 8 cheapest's average, whatever the order")
+local _, fq, fa = API.GetMarket(FLOOD)
+check(fq == Store.Q_MAX and fa == 3, "a quantity over the cap stays capped, with its 3 auctions exact")
+local _, sq = API.GetMarket(WoW.link(SWORD, { 12718 }))
+check(sq ~= nil, "a variant's link gives its item's figures")
+eq(GH.db.stats[P][Store.Key(SWORD, 12718)], nil, "  variants get no stats of their own")
+local report = GH.db.scanReport
+check(report and report.rows == #WoW.ah.rows and report.peakKB >= 0 and report.maxMs >= 0,
+    "the scan keeps its measurements (rows, memory, longest frame)")
+WoW.fire("AUCTION_HOUSE_CLOSED")
+
 done("test_scan")

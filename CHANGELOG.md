@@ -11,6 +11,9 @@
   Everlook...) are a separate market, and their listings never mix with your faction's prices.
 - **Prices on tooltips**: "Auction (3 h ago)  12g 34s", and with Shift the price of a full stack.
   `/gh tooltip` turns them off.
-- **For other addons**: `GlassHouse.API.GetPrice(item)` and a callback when prices change
-  (`docs/API.md`), to price a craft's reagents, for example.
+- **Market value and quantity**: each scan also keeps, per item, how many are listed in how many
+  auctions, and a market value one cheap auction can't skew (the cheapest 15 % of the quantity).
+  `/gh price <item>` shows them.
+- **For other addons**: `GlassHouse.API.GetPrice(item)`, `GetMarket(item)` and a callback when
+  prices change (`docs/API.md`), to price a craft's reagents, for example.
 - `/gh status` (prices held, next scan, memory) and `/gh price <item>`.

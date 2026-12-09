@@ -32,6 +32,25 @@ function API.GetPrice(item)
     return copper, seenAt, exact, source
 end
 
+-- marketCopper, quantity, auctions, seenAt of an item (its base key: a
+-- variant's link gives its item's figures); nil without stats. marketCopper
+-- is nil when saturated (over ~163x the lowest). Never raises an error.
+local function getMarket(item)
+    local p = Store.Partition()
+    if not p then return nil end
+    local base = Store.KeysFor(item)
+    if not base then return nil end
+    local market, q, a, b = Store.GetStats(p, base)
+    if not q then return nil end
+    return market, q, a, b and b.t
+end
+
+function API.GetMarket(item)
+    local ok, market, q, a, seenAt = pcall(getMarket, item)
+    if not ok then return nil end
+    return market, q, a, seenAt
+end
+
 -- seenAt, source of the newest prices in this character's auction house.
 function API.GetLastScan()
     local p = Store.Partition()

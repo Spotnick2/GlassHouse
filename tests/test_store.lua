@@ -172,4 +172,69 @@ twice:Step(nil)
 twice:Finish()
 eq(twice.set, 2, "Finish after Step adds nothing")
 
+
+-- Market stats (docs/PLAN.md "Market stats"): the market value, the packing.
+local function samples(list)        -- { {unit, count}, ... } -> sorted packed samples
+    local out = {}
+    for i, u in ipairs(list) do out[i] = Store.PackSample(u[1], u[2]) end
+    table.sort(out)
+    return out
+end
+eq(Store.MarketValue(samples({ { 500, 1 } }), 1), 500, "Q = 1: its unit price")
+eq(Store.MarketValue(samples({ { 70, 20 } }), 20), 70, "one auction: its unit price")
+-- 1 at 1g under 199 at 10g: T = 30, 1 + 29 units.
+eq(Store.MarketValue(samples({ { 10000, 1 }, { 100000, 199 } }), 200), 97000,
+    "the cheapest 15 %: 1 at 1g and 29 of the 10g stack average 9g 70s")
+-- The last auction gives only the units still needed: T = 3 of Q = 20.
+eq(Store.MarketValue(samples({ { 10, 2 }, { 40, 10 }, { 90, 8 } }), 20), 20,
+    "  the last auction gives only what's still needed ((2*10 + 1*40) / 3)")
+-- Gear: 200 single auctions, the 8 cheapest hold fewer than T = 30: their average.
+local gear = {}
+for i = 1, 8 do gear[i] = { 100 * i, 1 } end
+eq(Store.MarketValue(samples(gear), 200), 450, "fewer than 15 % in 8 auctions: their average")
+-- A count over 65 535 counts as 65 535 (the stated clip).
+local big = samples({ { 1, 70000 }, { 10, 65000 } })
+eq(big[1] % 65536, 65535, "a count over 65 535 is clipped in its sample")
+
+local function unpackStats(v, lowest) return { Store.UnpackStats(v, lowest) } end
+local v = Store.PackStats(97000, 10000, 200, 2)
+local m = unpackStats(v, 10000)
+check(m[1] == 97213 and m[2] == 200 and m[3] == 2, "9g 70s over 1g decodes to 97 213 (ratio 456), 200 in 2 auctions")
+eq(unpackStats(Store.PackStats(500, 500, 1, 1), 500)[1], 500, "a market at the lowest decodes to it")
+m = unpackStats(Store.PackStats(100 * 200, 100, 5, 2), 100)
+check(m[1] == nil and m[2] == 5 and m[3] == 2, "over ~163x the lowest: saturated, no market value, Q and A kept")
+eq(Store.PackStats(1023 * 1, 1, Store.Q_MAX + 5, Store.A_MAX + 5) <= 2 ^ 53 - 1, true, "  capped Q and A stay in 53 bits")
+eq(Store.PackStats(10 ^ 9, 1, Store.Q_MAX, Store.A_MAX), 2 ^ 53 - 1, "the largest stats number is exactly 2^53 - 1")
+m = unpackStats(Store.PackStats(100, 100, Store.Q_MAX, 3), 100)
+check(m[2] == Store.Q_MAX and m[3] == 3, "Q at its cap keeps an odd A exact")
+eq(Store.PackStats(99, 100, 1, 1), nil, "a market below the lowest doesn't pack")
+
+-- Stats belong to the price's batch.
+local SP = "PvE:Alliance"
+local function statsOf(key) return GH.db.stats[SP] and GH.db.stats[SP][key] end
+local function commitWithStats(t, staging, st)
+    local cm = assert(Store.Begin(SP, staging, { t = t, by = "Karuzo", src = "me" },
+        st and function(key) return st[key] end))
+    cm:Step(nil)
+end
+commitWithStats(9000, { [2589] = 100, [2590] = 50 }, { [2589] = 111, [2590] = 222 })
+check(statsOf(2589) == 111 and statsOf(2590) == 222, "a commit writes each key's stats with its price")
+commitWithStats(8000, { [2589] = 90 }, { [2589] = 333 })
+eq(statsOf(2589), 111, "  an older batch's price loses, and its stats don't replace the newer")
+commitWithStats(9500, { [2590] = 40 }, nil)
+eq(statsOf(2590), nil, "  a newer price without stats clears the old stats")
+local mk, q, a = Store.GetStats(SP, 2589)
+check(q ~= nil, "GetStats reads a key's stats")
+eq(Store.GetStats(SP, 2590), nil, "  and nil without them")
+-- PLAYER_LOGOUT after one slice: Finish writes the remaining keys' stats.
+local many, st = {}, {}
+for i = 1, 3000 do many[60000 + i] = 7; st[60000 + i] = 444 end
+local cm = assert(Store.Begin(SP, many, { t = 9900, by = "Karuzo", src = "me" }, function(key) return st[key] end))
+cm:Step(0.001)
+check(statsOf(63000) == nil or statsOf(60001) == nil, "a slice leaves keys unmerged")
+Store.FinishAll()
+local all = true
+for i = 1, 3000 do if statsOf(60000 + i) ~= 444 then all = false end end
+check(all, "  the logout's Finish writes every remaining key's stats")
+
 done("test_store")

@@ -156,6 +156,50 @@ function Scan.OneBonus(link)
     return tonumber(link:match(ONE_BONUS))
 end
 
+-- The item's quantity and auctions (Q * 2^20 + A, each capped before it's
+-- packed so neither spills into the other), and its 8 cheapest auctions,
+-- sorted, in a fixed array: a row is admitted below the 8th and shifted into
+-- place, the 8th dropped (docs/PLAN.md "Market stats").
+local Q_UNIT, Q_MAX, A_MAX, K = 2 ^ 20, Store.Q_MAX, Store.A_MAX, Store.SAMPLES
+local function sample(itemID, unit, count)
+    local s = S.supply[itemID] or 0
+    local a = s % Q_UNIT
+    local q = (s - a) / Q_UNIT + count
+    if q > Q_MAX then q = Q_MAX end
+    if a < A_MAX then a = a + 1 end
+    S.supply[itemID] = q * Q_UNIT + a
+
+    local v = Store.PackSample(unit, count)
+    local arr = S.samples[itemID]
+    if not arr then
+        S.samples[itemID] = { v }
+        return
+    end
+    local n = #arr
+    if n == K then
+        if v >= arr[K] then return end
+        n = K - 1
+    end
+    local i = n
+    while i >= 1 and arr[i] > v do
+        arr[i + 1] = arr[i]
+        i = i - 1
+    end
+    arr[i + 1] = v
+end
+
+-- A base key's stats number, from its samples, when its price wins the merge.
+-- Its samples go then: the read's memory shrinks as the save runs.
+local function statsFor(key, copper)
+    if key >= ITEMS then return nil end
+    local arr, s = S.samples[key], S.supply[key]
+    S.samples[key] = nil
+    if not (arr and s) then return nil end
+    local a = s % Q_UNIT
+    local q = (s - a) / Q_UNIT
+    return Store.PackStats(Store.MarketValue(arr, q), copper, q, a)
+end
+
 local function lower(staging, key, unit)
     local old = staging[key]
     if not old then
@@ -177,7 +221,12 @@ local function readRow(A, i, staging)
         return
     end
     local unit = math.ceil(buyout / count)
+    if unit > Store.MAX_COPPER then
+        S.skipped = S.skipped + 1        -- checked before it's sampled, not at commit
+        return
+    end
     lower(staging, itemID, unit)
+    sample(itemID, unit, count)
     local cls = classOfItem(itemID)
     if cls == WEAPON or cls == ARMOR then
         local link = A.GetReplicateItemLink(i)
@@ -207,6 +256,12 @@ local function abort(msg, note)
     say(msg)
 end
 
+-- One frame's work, measured: the longest is reported (the plan's budget + 5 ms).
+local function timed(t0)
+    local dt = debugprofilestop() - t0
+    if dt > S.maxMs then S.maxMs = dt end
+end
+
 local function onSaved()
     local c = S.commit
     local secs = GetTime() - S.callAt
@@ -215,6 +270,13 @@ local function onSaved()
     if S.noLink > 0 then
         msg = msg .. string.format(" %d gear auctions came without a link: they count for their item only.", S.noLink)
     end
+    -- The plan's measurements (docs/PLAN.md "Verification"), kept for the next read of the saved file.
+    msg = msg .. string.format(" Memory at the end of the read: %.1f MB; longest frame %.1f ms.",
+        S.peakKB / 1024, S.maxMs)
+    if GH.db then
+        GH.db.scanReport = { t = time(), rows = S.n, keys = S.keys, peakKB = math.floor(S.peakKB + 0.5),
+            maxMs = math.floor(S.maxMs * 10 + 0.5) / 10, secs = math.floor(secs + 0.5) }
+    end
     finish(string.format("Saved %d prices", c.set))
     say(msg)
 end
@@ -222,11 +284,15 @@ end
 local function startSaving()
     stopWorker()
     S.phase = "saving"
-    local c, why = Store.Begin(S.p, S.staging, { t = GetServerTime(), by = UnitName("player") or "?", src = "me" })
+    local c, why = Store.Begin(S.p, S.staging, { t = GetServerTime(), by = UnitName("player") or "?", src = "me" },
+        statsFor)
     if not c then return abort("The scan couldn't be saved (" .. tostring(why) .. "). Nothing changed.", "Not saved") end
     S.commit = c
     worker:SetScript("OnUpdate", function()
-        if c:Step(BUDGET_MS) then onSaved() else refresh() end
+        local t0 = debugprofilestop()
+        local doneSaving = c:Step(BUDGET_MS)
+        timed(t0)
+        if doneSaving then onSaved() else refresh() end
     end)
     refresh()
 end
@@ -244,7 +310,16 @@ local function readSlice()
         if debugprofilestop() - t0 >= BUDGET_MS then break end
     end
     S.i = i
-    if i >= n then startSaving() else refresh() end
+    timed(t0)
+    if i >= n then
+        -- Everything is live together here: the saved prices and stats, the
+        -- staged prices, the samples. Measured once, outside the timed slices.
+        UpdateAddOnMemoryUsage()
+        S.peakKB = GetAddOnMemoryUsage(ADDON) or 0
+        startSaving()
+    else
+        refresh()
+    end
 end
 
 --------------------------------------------------------------------------------
@@ -332,6 +407,7 @@ local function onRows()
     events:UnregisterEvent("REPLICATE_ITEM_LIST_UPDATE")
     if GH.db then GH.db.lastScan = time() end
     S.phase, S.n, S.i, S.keys, S.skipped, S.noLink, S.staging = "reading", n, 0, 0, 0, 0, {}
+    S.samples, S.supply, S.maxMs, S.peakKB = {}, {}, 0, 0
     worker:SetScript("OnUpdate", readSlice)
     refresh()
 end
