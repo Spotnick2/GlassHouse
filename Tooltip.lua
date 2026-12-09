@@ -109,11 +109,14 @@ end
 --------------------------------------------------------------------------------
 
 -- An item's figures for the lines `lines` turns on, or nil without a price:
--- { copper, seenAt, exact, stack, market, q, a, vendor, craft }.
+-- { copper, seenAt, exact, variant, stack, market, q, a, vendor, craft }.
+-- variant: the link names one variant. The market figures are always its
+-- item's, so they say "any variant" then, even beside the variant's own price.
 function Tooltip.Values(item, itemID, lines)
     local copper, seenAt, exact = GH.API.GetPrice(item)
     if not copper then return nil end
-    local v = { copper = copper, seenAt = seenAt, exact = exact }
+    local _, variantKey = GH.Store.KeysFor(item)
+    local v = { copper = copper, seenAt = seenAt, exact = exact, variant = variantKey ~= nil }
     if itemID and lines.stack ~= "off" then v.stack = C_Item.GetItemMaxStackSizeByID(itemID) end
     if lines.market or lines.quantity then
         v.market, v.q, v.a = GH.API.GetMarket(item)
@@ -142,16 +145,19 @@ function Tooltip.Render(tooltip, v, lines, shift)
     if lines.lowest then
         line(tooltip, "Auction" .. any .. " (" .. GH.Ago(v.seenAt) .. ")", GH.Money(v.copper))
     end
+    -- The market lines are the item's: "any variant" for any variant's link (Codex on #25).
+    local anyItem = v.variant and ", any variant" or ""
     local stack = v.stack
     if stack and stack > 1 and (lines.stack == "always" or (lines.stack == "shift" and shift)) then
         line(tooltip, "  a stack of " .. stack, GH.Money(v.copper * stack))
     end
     if lines.market and v.q then
-        line(tooltip, "Market value" .. any, v.market and GH.Money(v.market) or "over 163x the lowest")
+        line(tooltip, "Market value" .. anyItem, v.market and GH.Money(v.market)
+            or (v.variant and "over 163x the item's lowest" or "over 163x the lowest"))
     end
     if lines.quantity and v.q then
         line(tooltip, string.format("%d with a buyout in %s%s", v.q, plural(v.a, "auction"),
-            v.exact and "" or " (any variant)"))
+            v.variant and " (any variant)" or ""))
     end
     local craft = v.craft
     if lines.craft and craft then

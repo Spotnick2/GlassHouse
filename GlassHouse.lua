@@ -53,6 +53,9 @@ local LINE_NAMES = { "lowest", "stack", "market", "quantity", "craft", "vendor" 
 local function lineCmd(rest)
     local lines = GH.db.settings.lines
     local name, value = rest:lower():match("^(%S*)%s*(%S*)$")
+    if not name then   -- more than two words (Codex on #25)
+        return say("/gh line <name> on/off (stack: off/shift/always).")
+    end
     if name == "" then
         local parts = {}
         for _, k in ipairs(LINE_NAMES) do

@@ -12,8 +12,8 @@ local M = GH.Money
 
 -- Prices and stats straight into the store (one commit per call).
 local t0 = GetServerTime()
-local function prices(staging, stats)
-    local cm = assert(Store.Begin(P, staging, { t = t0, by = "Karuzo", src = "me" },
+local function prices(staging, stats, t)
+    local cm = assert(Store.Begin(P, staging, { t = t or t0, by = "Karuzo", src = "me" },
         stats and function(key) return stats[key] end))
     cm:Step(nil)
 end
@@ -97,6 +97,17 @@ prices({ [SWORD] = 5000 }, { [SWORD] = Store.PackStats(6000, 5000, 3, 3) })
 l = tooltipFor(WoW.link(SWORD, { 12718 }), SWORD)
 check(has(l, "Auction, any variant (") and has(l, "Market value, any variant") and has(l, "(any variant)"),
     "a variant without its own price: every line says any variant")
+-- A variant with its own price (Codex on #25): the price is the variant's, the
+-- market lines the item's, labelled so; saturated names the item's lowest.
+local BEAR = Store.Key(SWORD, 12718)
+prices({ [SWORD] = 4000, [BEAR] = 5500 }, { [SWORD] = Store.PackStats(4000 * 500, 4000, 7, 7) }, t0 + 1)
+l = tooltipFor(WoW.link(SWORD, { 12718 }), SWORD)
+check(has(l, "Auction (") and not has(l, "Auction, any variant"), "an exact variant: its own price, unlabelled")
+check(has(l, "Market value, any variant = over 163x the item's lowest"), "  the market line says any variant and the item's lowest")
+check(has(l, "7 with a buyout in 7 auctions (any variant)"), "  the quantity line says any variant")
+l = tooltipFor(SWORD, SWORD)
+check(has(l, "Market value = over 163x the lowest") and has(l, "7 with a buyout in 7 auctions")
+    and not has(l, "any variant"), "  the item itself: no variant labels")
 lines.market, lines.quantity = nil, nil
 
 -- The vendor line: only when the vendor pays more than the AH after its cut.
@@ -204,6 +215,10 @@ eq(rawget(GH.db.settings.lines, "stack"), nil, "  back to the default: nothing k
 newChat()
 SlashCmdList.GLASSHOUSE("line market maybe")
 check(table.concat(newChat(), " | "):find("/gh line market on/off", 1, true), "  a bad value says the usage")
+newChat()
+local okExtra = pcall(SlashCmdList.GLASSHOUSE, "line market on extra")
+check(okExtra and table.concat(newChat(), " | "):find("/gh line <name> on/off", 1, true),
+    "  extra words: the usage, no error (Codex on #25)")
 newChat()
 SlashCmdList.GLASSHOUSE("line colour on")
 check(table.concat(newChat(), " | "):find("no line colour", 1, true), "  an unknown line says so")
