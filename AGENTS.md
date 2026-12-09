@@ -52,8 +52,8 @@ Vanilla, API assumptions are Retail. **Its auction house is Retail's** (`C_Aucti
 ## Layout
 
 TOC load order: `Store.lua` (the prices, the partition, the commit and its writer), `API.lua`
-(`GlassHouse.API`, `docs/API.md`), `Scan.lua` (the full scan and its button), `Tooltip.lua`, then
-`GlassHouse.lua` (the bootstrap and `/gh`, last). Each milestone adds its files before it.
+(`GlassHouse.API`, `docs/API.md`), `Scan.lua` (the full scan and its button), `Tooltip.lua` (the lines, `Values` and `Render`),
+`Options.lua` (the page under Options > AddOns), then `GlassHouse.lua` (the bootstrap and `/gh`, last). Each milestone adds its files before it.
 
 - `tests/`: Lua 5.1 unit tests. `Tools/deploy.ps1`: dev deploy. `Tools/Measure/`: the sizing
   scripts behind `docs/PLAN.md` "Measured". `docs/`: plan and measurements. None of them ship

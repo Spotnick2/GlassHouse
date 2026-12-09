@@ -10,10 +10,11 @@
   Full scans run at a faction auction house only: the goblin houses (Booty Bay, Gadgetzan,
   Everlook...) are a separate market, and their listings never mix with your faction's prices.
 - **Prices on tooltips**: "Auction (3 h ago)  12g 34s", and with Shift the price of a full stack.
-  `/gh tooltip` turns them off. More lines can be turned on, each on its own (`/gh line`, until the
-  options window): the market value, the quantity, the stack price always, the craft cost and
+  `/gh tooltip` turns them off. More lines can be turned on, each on its own (the options page, or `/gh line`): the market value, the quantity, the stack price always, the craft cost and
   profit (when another addon loads LibForeverRecipes r5), and the vendor price when the vendor pays
   more than the auction house after its cut.
+- **Options**: a Glass House page under Options > AddOns (or `/gh options`), with every tooltip
+  line's switch and a live preview of the tooltip beside them.
 - **Market value and quantity**: each scan also keeps, per item, how many are listed in how many
   auctions, and a market value one cheap auction can't skew (the cheapest 15 % of the quantity).
   `/gh price <item>` shows them.

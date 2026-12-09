@@ -45,6 +45,7 @@ local function help()
     say("/gh status: the prices held and the next full scan.")
     say("/gh price <item link or itemID>: one item's price.")
     say("/gh tooltip: prices on tooltips on or off.")
+    say("/gh options: the options (Options > AddOns > Glass House).")
     say("/gh line: the tooltip's lines; /gh line <name> on/off (stack: off/shift/always).")
 end
 
@@ -82,6 +83,7 @@ local function lineCmd(rest)
     -- Only a change from the default is kept (Tooltip.DEFAULTS).
     if v == GH.Tooltip.DEFAULTS[name] then lines[name] = nil else lines[name] = v end
     say("tooltip line " .. name .. ": " .. (v == true and "on" or v == false and "off" or v) .. ".")
+    GH.Options.Refresh()
 end
 
 local function status()
@@ -142,11 +144,14 @@ SlashCmdList.GLASSHOUSE = function(msg)
         status()
     elseif cmd == "price" then
         price(rest)
+    elseif cmd == "options" or cmd == "config" then
+        GH.Options.Open()
     elseif cmd == "line" or cmd == "lines" then
         lineCmd(rest)
     elseif cmd == "tooltip" then
         GH.db.settings.tooltip = not GH.db.settings.tooltip
         say("prices on tooltips " .. (GH.db.settings.tooltip and "on." or "off."))
+        GH.Options.Refresh()
     else
         help()
     end
@@ -162,6 +167,7 @@ frame:SetScript("OnEvent", function(self, event, name)
         initDB()
     elseif event == "PLAYER_LOGIN" then
         GH.Tooltip.Initialize()
+        GH.Options.Initialize()
     elseif event == "PLAYER_LOGOUT" then
         -- A commit still merging is finished before the SavedVariables are written.
         Store.FinishAll()

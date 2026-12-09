@@ -242,8 +242,11 @@ a copy another addon already loaded. The tab holds:
 
 The small button by the gold stays until the owner decides.
 
-**The options panel.** A frame of our own in LibGlass's material: LibGlass has no option widgets.
-It opens from the tab and from `/gh options`. Its tooltip page follows AltStable's "Item tooltips"
+**The options panel.** One page under Options → AddOns → Glass House (the owner's choice,
+2026-12-09, over the LibGlass window this plan first had): Blizzard's own widgets, no LibGlass to
+embed, one UI to keep. It opens from the tab and from `/gh options`. The settings column is a scroll
+frame whose bar shows only when the page doesn't fit (the owner: "we always have overflow
+issues"). Its tooltip page follows AltStable's "Item tooltips"
 page (`SheetUI.lua` #304/#403): switches on the left, and on the right a **preview drawn by the
 same function as the real tooltip**, `Tooltip.Render(tooltip, item, settings, values)`. The
 preview passes fixed example values, so every line shows even with no prices saved. The settings
