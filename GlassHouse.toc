@@ -17,4 +17,5 @@ Scan.lua
 Tooltip.lua
 Options.lua
 Tab.lua
+Guards.lua
 GlassHouse.lua

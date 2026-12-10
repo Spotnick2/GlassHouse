@@ -101,6 +101,21 @@ local DETAILS = {
     stack = { "Stack price", "The lowest buyout times a full stack: never, while Shift is held, or always." },
 }
 
+local GUARD_DETAILS = {
+    vendor = { "Posting below the vendor price", "When a vendor pays more for the item than the auction would after "
+        .. "the auction house's cut (5 % at a faction house, 15 % elsewhere), a red \"Below vendor\" button covers "
+        .. "Post: click it, then Post. It asks again if the item, quantity or price changes. With a gamepad, "
+        .. "the red line under Post is the warning." },
+    overpay = { "Expensive purchases", "Blizzard's buyout and commodity confirmations get a red line when the price "
+        .. "per item is over the market value times the ratio below. Not for bids under the buyout, variants "
+        .. "(\"of the Bear\"), items with no market value yet, or at a goblin auction house." },
+    ratio = { "Warn over", "How far over the market value a purchase must be to warn." },
+    vendorSale = { "Selling to a vendor below the AH", "At a merchant, an item's tooltip says when the auction "
+        .. "house pays at least 1s more each, after its 5 % cut, than the vendor. A sale can't be stopped, so after "
+        .. "one Glass House lists what it saw on the merchant's buyback page, to buy back from its Buyback tab. "
+        .. "Only items that can be auctioned (not bound)." },
+}
+
 local function build()
     controls = {}
     Options.controls = controls
@@ -193,6 +208,41 @@ local function build()
     controls.craft = lineCheck("craft", "Crafting cost and profit", CRAFT_HINT)
     lineCheck("vendor", "Highlight when vendoring pays more", "When a vendor pays more than the AH after its cut.")
 
+    -- The guards (#15): their own switches, never greyed by the tooltip's.
+    y = header(page, y, "Guards")
+    local function guardCheck(name, label, hint)
+        local cb
+        cb, y = check(page, INDENT, y, label, hint, function() return GH.Guards.IsOn(name) end,
+            function(v) GH.Guards.Set(name, v) end)
+        cb.guard = name
+        details(cb, GUARD_DETAILS[name][1], GUARD_DETAILS[name][2])
+        return cb
+    end
+    controls.guardVendor = guardCheck("vendor", "Confirm posting below the vendor price",
+        "Post asks for one more click when a vendor pays more.")
+    controls.guardOverpay = guardCheck("overpay", "Warn on expensive buyouts and commodity purchases",
+        "A red line on the purchase's confirmation.")
+    local ratioText = page:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    ratioText:SetPoint("TOPLEFT", page, "TOPLEFT", INDENT + 28, y - 6)
+    ratioText:SetText("Warn over")
+    local rd = CreateFrame("DropdownButton", nil, page, "WowStyle1DropdownTemplate")
+    rd:SetPoint("LEFT", ratioText, "RIGHT", 10, 0)
+    rd:SetWidth(150)
+    rd:SetupMenu(function(_, root)
+        for _, r in ipairs(GH.Guards.RATIOS) do
+            root:CreateRadio(tostring(r) .. "x the market", function() return GH.Guards.Ratio() == r end,
+                function() GH.Guards.Set("overpayRatio", r) end)
+        end
+    end)
+    rd:SetTooltip(function(tooltip)
+        tooltip:AddLine(GUARD_DETAILS.ratio[1], 1, 1, 1)
+        tooltip:AddLine(GUARD_DETAILS.ratio[2], nil, nil, nil, true)
+    end)
+    controls.ratio, controls.ratioText = rd, ratioText
+    y = y - ROW - 14
+    controls.guardSale = guardCheck("vendorSale", "Warn when selling to a vendor below the AH",
+        "A tooltip line at a merchant, and a list after the sale.")
+
     page:SetHeight(-y + 8)
 
     -- The preview, on the right: its own column, which it never leaves.
@@ -250,7 +300,7 @@ function Options.Refresh()
     for _, cb in ipairs(controls) do
         cb:SetChecked(cb.get() and true or false)
         -- Greyed, never cleared: the choices come back with the master switch.
-        local enabled = cb.isMaster or (on and (cb ~= controls.craft or recipes ~= nil))
+        local enabled = cb.isMaster or cb.guard ~= nil or (on and (cb ~= controls.craft or recipes ~= nil))
         cb:SetEnabled(enabled)
         cb.label:SetFontObject(enabled and "GameFontHighlight" or "GameFontDisable")
     end
@@ -262,6 +312,10 @@ function Options.Refresh()
     -- elsewhere (/gh line).
     controls.stack:GenerateMenu()
     controls.stackText:SetFontObject(on and "GameFontHighlight" or "GameFontDisable")
+    local overpay = GH.Guards.IsOn("overpay")
+    controls.ratio:SetEnabled(overpay)
+    controls.ratio:GenerateMenu()
+    controls.ratioText:SetFontObject(overpay and "GameFontHighlight" or "GameFontDisable")
 
     -- The toggle: exactly one selected.
     for _, b in ipairs({ controls.normal, controls.shift }) do

@@ -10,6 +10,9 @@
 --   /fp steps house guild    the guild's server fields, and a cross-server invite
 --   /fp steps house preview  #28: each Glass House preview tooltip's state after it's drawn,
 --                            and a frame later (the tab's example didn't show at first)
+--   /fp steps house guards   #15: the Post cover and a post through it, the buy warnings
+--                            (Blizzard's and Auctionator's), the merchant line and notice, the
+--                            buyback page's timing
 --
 -- Other players' names and messages are never saved: owners and senders are kept as
 -- shapes, except a whisper that carries the test word, which is the owner's own.
@@ -1172,6 +1175,194 @@ Probe:Steps("polish", {
 })
 
 --------------------------------------------------------------------------------
+-- #15: the guards on the live client. The Post cover over the real Post button
+-- and a post through it; the buy warnings on Blizzard's and Auctionator's
+-- confirmations; the merchant tooltip line and the notice; and when the
+-- buyback page reads settled after MERCHANT_UPDATE (at the event, on the next
+-- frame, at BAG_UPDATE_DELAYED: Codex round 2). The overpay ratio is lowered to
+-- 0.5x in memory for the run, so an ordinary purchase warns; a /reload or the
+-- last step puts it back (it's never saved).
+--------------------------------------------------------------------------------
+
+local function guards()
+    local GH = global("GlassHouse")
+    return GH and GH.Guards
+end
+
+local ratioOriginal
+local function ratioOverride()
+    local G = guards()
+    if not G then return false end
+    if not ratioOriginal then ratioOriginal = G.Ratio end
+    G.Ratio = function() return 0.5 end
+    return true
+end
+local function ratioRestore()
+    local G = guards()
+    if not (G and ratioOriginal) then return false end
+    G.Ratio = ratioOriginal
+    ratioOriginal = nil
+    return true
+end
+
+-- The buyback page at a moment: its count and its newest entry.
+local function pageNow()
+    local okN, n = pcall(global("GetNumBuybackItems"))
+    n = okN and num(n) or nil
+    local newest
+    if n and n > 0 then
+        local okL, link = pcall(global("GetBuybackItemLink"), n)
+        newest = okL and plain(link) or nil
+    end
+    return { n = n, newest = newest }
+end
+
+local guardWatch = CreateFrame("Frame")
+local nextFrame = CreateFrame("Frame")
+nextFrame:Hide()
+local waiting
+nextFrame:SetScript("OnUpdate", function(self)
+    self:Hide()
+    if waiting then waiting.nextFrame = pageNow(); waiting = nil end
+end)
+guardWatch:SetScript("OnEvent", function(_, event)
+    if not (DB and DB.guards) then return end
+    local g = DB.guards
+    if event == "AUCTION_HOUSE_AUCTION_CREATED" then g.posted = true; return end
+    if event == "COMMODITY_PURCHASE_SUCCEEDED" then g.bought = true; return end
+    g.timing = g.timing or {}
+    local rec = { event = event, at = pageNow(), t = GetTime() }
+    if event ~= "BAG_UPDATE_DELAYED" then
+        -- A second event before the next frame leaves the first without one: coalesced.
+        waiting = rec
+        nextFrame:Show()
+    end
+    g.timing[#g.timing + 1] = rec
+    while #g.timing > 80 do table.remove(g.timing, 1) end
+end)
+Probe:RegisterEvents(guardWatch, { "AUCTION_HOUSE_AUCTION_CREATED", "COMMODITY_PURCHASE_SUCCEEDED", "MERCHANT_SHOW",
+    "MERCHANT_UPDATE", "BAG_UPDATE_DELAYED" })
+
+local function warningText(G)
+    local w = G and G.buy and G.buy.warning
+    if not (w and w:IsVisible()) then return nil end
+    local _, target = w:GetPoint(1)
+    return plain(w.text:GetText()), target
+end
+local function tipLine(find)
+    if not GameTooltip:IsVisible() then return nil end
+    for i = 1, 40 do
+        local fs = global("GameTooltipTextLeft" .. i)
+        local ok, text = pcall(function() return fs and fs:GetText() end)
+        text = ok and plain(text) or nil
+        if type(text) == "string" and text:find(find, 1, true) then return text end
+    end
+end
+
+Probe:Steps("guards", {
+    title = "#15: the guards (posting, buying, vendor sales)",
+    { text = "Type /reload, so Glass House and this probe start fresh.", reload = true },
+    { text = "Recording, and lowering the overpay ratio to 0.5x for this run (in memory only).", auto = true,
+        run = function()
+            DB.guards = {}
+            return ratioOverride() and "ready" or "Glass House isn't loaded"
+        end },
+    { text = "At a faction auction house, Sell tab: put in ONE Linen Cloth (or another cheap trade good a vendor "
+        .. "buys) and set its price to 1c. Don't post yet.", screenshot = "cover", wait = function()
+            local G = guards()
+            local c = G and G.post.cover
+            if not (c and c:IsVisible()) then return false, "waiting for the Below vendor button" end
+            local v = G.post.values or {}
+            DB.guards.cover = { vendor = v.vendor, unit = v.unit, after = v.after }
+            return true, "the cover is up"
+        end },
+    { text = "Is a red Below vendor button over Post, with the figures under it?", ask = true },
+    { text = "Click Below vendor, then change the price to 2c.", wait = function()
+            local G = guards()
+            if G.post.ack then DB.guards.acked = true end
+            if DB.guards.acked and not G.post.ack and G.post.cover:IsVisible() then return true, "asked again" end
+            return false, DB.guards.acked and "now change the price" or "waiting for the click"
+        end },
+    { text = "Click Below vendor, then Post: the cloth posts at 2c (cancel it after, if you like).", wait = function()
+            if DB.guards.posted then return true, "posted" end
+            return false, "waiting for the post"
+        end },
+    { text = "Did it post normally, with no error?", ask = true },
+    { text = "Buy tab: search Linen Cloth (or another cheap commodity), select it, set the quantity to 1 and "
+        .. "click Buy. Don't confirm yet.", screenshot = "commodity", wait = function()
+            local text = warningText(guards())
+            if not text then return false, "waiting for the red line on the buy dialog" end
+            DB.guards.commodity = text
+            return true, text
+        end },
+    { text = "Is the red line under the buy dialog? Click Buy Now to buy that one (a few copper).", wait = function()
+            if DB.guards.bought then return true, "bought" end
+            return false, "waiting for the purchase"
+        end },
+    { text = "Now a plain white or grey piece of gear (no \"of the ...\"): select one of its auctions and click Buyout. "
+        .. "Then Cancel.", screenshot = "buyout", wait = function()
+            local text = warningText(guards())
+            if not text then return false, "waiting for the red line on the buyout popup" end
+            DB.guards.item = text
+            return true, text
+        end },
+    { text = "Was the red line under the buyout popup?", ask = true },
+    { text = "If Auctionator is on: its Shopping tab, search Linen Cloth, click its result, then Buy; at its "
+        .. "confirmation, Cancel.", screenshot = "atr-commodity", wait = function()
+            if not global("AuctionatorBuyCommodityFrame") then return true, "Auctionator isn't loaded: skipped" end
+            local G = guards()
+            local text, target = warningText(G)
+            if text and G.atr.commodity and target == G.atr.commodity.dialog then
+                DB.guards.atrCommodity = text
+                return true, text
+            end
+            return false, "waiting for the red line on Auctionator's confirmation"
+        end },
+    { text = "If Auctionator is on: search a plain piece of gear, click one of its auctions to buy, then Cancel.",
+        screenshot = "atr-item", wait = function()
+            if not global("AuctionatorBuyItemFrame") then return true, "Auctionator isn't loaded: skipped" end
+            local G = guards()
+            local text, target = warningText(G)
+            if text and G.atr.item and target == G.atr.item.dialog then
+                DB.guards.atrItem = text
+                return true, text
+            end
+            return false, "waiting for the red line on Auctionator's item dialog"
+        end },
+    { text = "Were Auctionator's red lines in place (or skipped without it)?", ask = true },
+    { text = "Close the auction house. In combat (a mob or a target dummy), use an item from your bags "
+        .. "(a potion, a usable trinket).", ask = true },
+    { text = "Go to a merchant and hover a stack of cloth (or anything the AH pays more for).",
+        screenshot = "tooltip", wait = function()
+            local line = tipLine("Worth more on the AH")
+            if not line then return false, "waiting for a tooltip with the Worth more line" end
+            DB.guards.tip = line
+            return true, line
+        end },
+    { text = "Sell that stack (right-click).", screenshot = "notice", wait = function()
+            local n = guards().sale.notice
+            if not (n and n:IsVisible()) then return false, "waiting for the notice" end
+            DB.guards.notice = plain(n.text:GetText())
+            return true, "the notice is up"
+        end },
+    { text = "Sell two more stacks the AH pays more for, one right after the other (or let a junk seller sell "
+        .. "several at once).", wait = function()
+            local sold = #guards().sale.sold
+            if sold >= 3 then return true, sold .. " listed" end
+            return false, sold .. " listed so far"
+        end },
+    { text = "Open the merchant's Buyback tab and buy back the first stack you sold.", wait = function()
+            local p = pageNow()
+            DB.guards.pageMax = math.max(DB.guards.pageMax or 0, p.n or 0)
+            if p.n and p.n < DB.guards.pageMax then return true, "bought back" end
+            return false, "waiting for the buyback"
+        end },
+    { text = "Does the notice still list the same sales, nothing new after the buyback?", ask = true },
+    { text = "Close the merchant. Putting the ratio back.", auto = true,
+        run = function() return ratioRestore() and "restored" or "nothing to put back" end },
+})
+
+--------------------------------------------------------------------------------
 -- Boot
 --------------------------------------------------------------------------------
 
@@ -1201,5 +1392,6 @@ NS._test = {
     Probe = Probe, bonusIDs = bonusIDs, pack = pack, unpack = unpack_, key = key, percentile = percentile,
     ruleset = ruleset, serverField = serverField, scan = function() return S end, ah = ah,
     BOUNDARY = BOUNDARY, checkPersisted = checkPersisted, SENTINEL_KEY = SENTINEL_KEY, whisper = whisper,
-    polishOverride = polishOverride, polishRestore = polishRestore,
+    polishOverride = polishOverride, polishRestore = polishRestore, ratioOverride = ratioOverride,
+    ratioRestore = ratioRestore,
 }

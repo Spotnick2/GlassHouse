@@ -67,7 +67,9 @@ C_Item = {
     GetItemLinkByGUID = function(guid) return WoW.guidLinks and WoW.guidLinks[guid] end,
     GetItemMaxStackSizeByID = function(id) local it = WoW.items[id]; return it and it.stack end,
     -- sellPrice is the 11th return (dump); nil until the item is cached (WoW.items[id].sell).
+    -- Its argument is an itemID, a name or a link (ItemInfo, dump): a link reads its itemID.
     GetItemInfo = function(id)
+        if type(id) == "string" then id = tonumber(id:match("item:(%d+)") or id) end
         local it = WoW.items[id]
         if not it then return nil end
         return "Thing", nil, 1, 1, 1, "Type", "Sub", it.stack or 1, "", 134, it.sell

@@ -105,8 +105,7 @@ click(market)
 eq(rawget(GH.db.settings.lines, "market"), nil, "  turning it off again keeps nothing (the default)")
 
 -- The stack dropdown: its three choices, a choice saved.
-local dd = Options.stack or nil
-for _, w in ipairs(WoW.frames) do if w._setupMenu then dd = w end end
+local dd = Options.controls.stack
 check(dd and dd._setupMenu, "the stack price is a dropdown")
 local radios = {}
 local root = { CreateRadio = function(_, label, isSelected, setSelected)
@@ -211,6 +210,64 @@ SlashCmdList.GLASSHOUSE("options")
 WoW.combat = false
 check(WoW.openedCategory == nil and table.concat(newChat(), " | "):find("can't open in combat", 1, true),
     "  refused in combat, with why")
+
+-- The guards (#15): their own switches, on by default, never greyed by the
+-- tooltip's master switch; the ratio a dropdown, greyed with its guard off.
+Options.panel:Show()
+local gVendor, gOverpay, ratio = Options.controls.guardVendor, Options.controls.guardOverpay, Options.controls.ratio
+check(gVendor and gOverpay and ratio, "the guards' switches and the ratio are on the page")
+eq(gVendor.label:GetText(), "Confirm posting below the vendor price", "  the vendor guard's label")
+eq(gOverpay.label:GetText(), "Warn on expensive buyouts and commodity purchases", "  the overpay guard's label")
+check(gVendor:GetChecked() and gOverpay:GetChecked(), "  both on by default")
+check(select(5, gVendor:GetPoint(1)) < select(5, find("Highlight when vendoring pays more"):GetPoint(1)),
+    "  under the tooltip's switches")
+click(master)
+check(gVendor:IsEnabled() and gOverpay:IsEnabled() and ratio:IsEnabled(), "  the tooltip's master switch off: still enabled")
+click(master)
+click(gVendor)
+eq(rawget(GH.db.settings.guards, "vendor"), false, "turning the vendor guard off saves it")
+check(not GH.Guards.IsOn("vendor"), "  and the guard reads off")
+click(gVendor)
+eq(rawget(GH.db.settings.guards, "vendor"), nil, "  on again keeps nothing (the default)")
+click(gOverpay)
+check(not ratio:IsEnabled() and ratio:IsVisible(), "the overpay guard off greys the ratio")
+click(gOverpay)
+check(ratio:IsEnabled(), "  on again: the ratio enabled")
+radios = {}
+ratio._setupMenu(ratio, root)
+eq(#radios, 4, "the ratio: four choices")
+check(radios[1].label == "1.5x the market" and radios[4].label == "5x the market", "  1.5x to 5x")
+check(radios[2].isSelected() and not radios[3].isSelected(), "  2x selected by default")
+radios[3].set()
+eq(GH.db.settings.guards.overpayRatio, 3, "  3x saved")
+eq(GH.Guards.Ratio(), 3, "  and read")
+radios[2].set()
+eq(rawget(GH.db.settings.guards, "overpayRatio"), nil, "  back to 2x: nothing kept")
+gOverpay._scripts.OnEnter(gOverpay)
+check(table.concat(GameTooltip._lines or {}, " "):find("Not for bids under the buyout", 1, true),
+    "hovering the overpay guard says what it doesn't cover")
+gOverpay._scripts.OnLeave(gOverpay)
+
+-- /gh guard: the list, a switch, the ratio, a wrong one refused.
+newChat()
+SlashCmdList.GLASSHOUSE("guard")
+check(newChat()[1]:find("House: guards: vendor on, overpay on, sale on, ratio 2.", 1, true), "/gh guard lists them")
+SlashCmdList.GLASSHOUSE("guard overpay off")
+check(not GH.Guards.IsOn("overpay") and not gOverpay:GetChecked(), "/gh guard overpay off: off, and the open page follows")
+SlashCmdList.GLASSHOUSE("guard overpay on")
+SlashCmdList.GLASSHOUSE("guard ratio 1.5")
+eq(GH.Guards.Ratio(), 1.5, "/gh guard ratio 1.5")
+newChat()
+SlashCmdList.GLASSHOUSE("guard ratio 4")
+eq(GH.Guards.Ratio(), 1.5, "  4 refused")
+check(newChat()[1]:find("1.5/2/3/5", 1, true), "  with the choices")
+SlashCmdList.GLASSHOUSE("guard ratio 2")
+newChat()
+SlashCmdList.GLASSHOUSE("guard nonsense on")
+check(newChat()[1]:find("/gh guard vendor/overpay/sale on/off", 1, true), "an unknown guard: the usage")
+GH.db.settings.guards.overpayRatio = 7     -- a value from nowhere
+eq(GH.Guards.Ratio(), 2, "a saved ratio not in the list reads as 2")
+GH.db.settings.guards.overpayRatio = nil
 
 -- Every widget method the page called exists on Forever's build (dump 71309).
 local recorded = Kit.checkMethods({ allow = {} })

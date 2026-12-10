@@ -373,6 +373,16 @@ T.polishOverride()
 check(T.polishRestore() and GlassHouse.db.settings.lines == own, "  the last step puts it back too")
 rawset(_G, "GlassHouse", nil)
 
+-- The guards run's ratio (#15): 0.5x in memory, the guards' own function put back.
+local ownRatio = function() return 2 end
+rawset(_G, "GlassHouse", { Guards = { Ratio = ownRatio } })
+check(T.ratioOverride() and GlassHouse.Guards.Ratio() == 0.5, "guards: the ratio is 0.5x for the run")
+check(T.ratioOverride(), "  a second run")
+check(T.ratioRestore() and GlassHouse.Guards.Ratio == ownRatio, "  the last step puts the guards' own back, not the first override")
+check(not T.ratioRestore(), "  and nothing is left to restore")
+rawset(_G, "GlassHouse", nil)
+check(not T.ratioOverride(), "  without Glass House: nothing")
+
 -- Nothing went to chat.
 for _, line in ipairs(newChat()) do check(not line:find("GlassHouseProbe", 1, true), "no probe line in chat: " .. line) end
 

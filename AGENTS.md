@@ -54,7 +54,8 @@ Vanilla, API assumptions are Retail. **Its auction house is Retail's** (`C_Aucti
 TOC load order: `Libs\LibStub`, `Libs\LibAHTab` (in the repo at Auctionator/LibAHTab 2ddbec5, MIT:
 it has no tags to pin), `Store.lua` (the prices, the partition, the commit and its writer), `API.lua`
 (`GlassHouse.API`, `docs/API.md`), `Scan.lua` (the full scan and its button), `Tooltip.lua` (the lines, `Values` and `Render`),
-`Options.lua` (the page under Options > AddOns), `Tab.lua` (the auction house tab), then
+`Options.lua` (the page under Options > AddOns), `Tab.lua` (the auction house tab), `Guards.lua`
+(posting below the vendor, buying over the market, selling to a vendor below the AH: #15), then
 `GlassHouse.lua` (the bootstrap and `/gh`, last). Each milestone adds its files before it.
 
 - `tests/`: Lua 5.1 unit tests. `Tools/deploy.ps1`: dev deploy. `Tools/Measure/`: the sizing

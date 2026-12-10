@@ -28,3 +28,17 @@
 - **For other addons**: `GlassHouse.API.GetPrice(item)`, `GetMarket(item)` and a callback when
   prices change (`docs/API.md`), to price a craft's reagents, for example.
 - `/gh status` (prices held, next scan, memory) and `/gh price <item>`.
+- **Guards** (#15), each its own switch, all on (the options page's Guards section, or `/gh guard`):
+  - **Posting below the vendor price:** when a vendor pays more than the auction would after the
+    house's cut (5 % at a faction house, 15 % at a goblin one), a red "Below vendor" button covers
+    Post, with the figures under it. Click it, then Post; it asks again if the item, quantity or
+    price changes, and after each post. With a gamepad, the red line is the warning.
+  - **Buying over the market:** a red line on the purchase's confirmation when the price per item
+    is over 2x the market value (1.5x, 3x or 5x in the options): Blizzard's Buy Now and buyout
+    confirmations, and Auctionator's Shopping tab when it's loaded. Not for bids, variants ("of
+    the Bear"), items without a market value yet, or at a goblin auction house.
+  - **Selling to a vendor below the AH:** at a merchant, an item's tooltip says when the auction
+    house pays at least 1s more each after its cut; after a sale, a notice lists what was sold
+    for less than the AH pays, to buy back from the merchant's Buyback tab. Sales by any addon
+    count (it reads the buyback page). Only items that can be auctioned.
+  - Glass House never replaces Blizzard's buttons: the game's own clicks post and buy.

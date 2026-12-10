@@ -599,9 +599,87 @@ There's no acknowledgement state.
 - Bids under the buyout aren't covered. The setting says so: "Warn on expensive buyouts and
   commodity purchases".
 
-**Settings** (`GH.db.settings.guards`, only changes saved, as the tooltip lines): `vendor = true`,
-`overpay = true`, `overpayRatio = 2` (1.5, 2, 3 or 5). The options page gets a "Guards" section in
-its scroll column; `/gh guard vendor|overpay on/off`.
+**Auctionator's own buy dialogs too** (owner, 2026-12-09, after the consult below). Auctionator
+(the owner's client: 359, `References\Addons\AuctionEconomy\Auctionator`) buys from its Shopping tab
+through dialogs of its own, which call `C_AuctionHouse.ConfirmCommoditiesPurchase` / `PlaceBid`
+directly: the buying guard above never sees them. Its Selling tab posts directly too
+(`C_AuctionHouse.PostItem` / `PostCommodity`, `SaleItem.lua:724-731`), but already asks to confirm
+below the vendor price, on by default (`SaleItem.lua:642-649`, `SELLING_CONFIRM_LOW_PRICE`), so the
+posting guard adds nothing there. Auctionator hooks none of Blizzard's Post or buy paths (its
+`Selling/Hooks.lua` only post-hooks bag clicks and clears Blizzard's sell frames with
+`SetItem(nil)`), so the two never stack on one dialog. What's added, only when Auctionator is loaded:
+- **Where:** `AuctionatorBuyCommodityFrame` and `AuctionatorBuyItemFrame`, globals created in
+  Auctionator's AH frame's `OnShow` (`Source_ModernAH/Core/Mixin.lua:60-80, 129-130`). That
+  `OnShow` waits, retrying on `OnUpdate`, while `AuctionHouseFrame:GetScale() < 0.5` (`:119-121`,
+  for another addon that shrinks the window), so they're looked up at every poll tick while the AH
+  is open and Auctionator is loaded, until both are hooked (Codex round 1, F2). Each hook installed
+  once, on the frame instance.
+- **Commodities:** `hooksecurefunc` on the instance's `FinalConfirmationDialog:SetDetails(details)`
+  and `QuantityCheckConfirmationDialog:SetDetails(details)` (`Commodity/Mixins/Dialogs.lua:34, 61`;
+  which one shows is Auctionator's setting, `Main.lua:262-282`). `details` carries `itemID`,
+  `quantity`, `total` and `unitPrice`, the server's quote (`CheckPurchase(newUnitPrice,
+  newTotalPrice)`, from `COMMODITY_PRICE_UPDATED`): the unit paid is `total / quantity`.
+- **Items:** `hooksecurefunc` on `AuctionatorBuyItemFrame.BuyDialog:ReceiveEvent(event, rowData)`
+  (`Item/Mixins/Dialog.lua:14`): `rowData.price` ("Paying %s for one item": the buyout `PlaceBid`
+  gets, `:38`), `rowData.itemLink`, `rowData.auctionID`. **The price is the unit paid**, never
+  divided by `rowData.quantity`: a result row groups several copies and sellers
+  (`Search/GetBuyResult.lua`), so dividing would understate it (Codex round 1). Auctionator's
+  event bus looks `ReceiveEvent` up at dispatch (`Source/Utilities/EventBusMixin.lua:77`), so a
+  hook installed after it registered still runs. Its `Show` may come a little later (after the
+  item loads, `:27-33`): the warning shows while the dialog does, for the auction it received (the
+  poll).
+- **The warning:** the same red line and rules as on Blizzard's dialogs (`ratio * market`, the
+  no-warning cases, variants from the link), our own mouse-transparent frame beside the dialog, at
+  its strata and a level above, gone when it hides (the poll). Auctionator's own button confirms.
+- **Not covered:** buying from the Selling tab's listing (a context menu, `ConfirmDropDown.lua`);
+  Auctionator's legacy (Classic) code; a later Auctionator whose names changed. Every read is
+  guarded (`type` checks, `pcall`): a missing frame, method or field means no hook and no warning,
+  never an error. The tests build their stubs from 359's shapes.
+
+**Selling to a vendor below the auction value** (owner, 2026-12-09). A third guard, the posting
+guard's mirror: an item that sells for more on the auction house than a vendor pays. A right-click
+sale can't be stopped without replacing Blizzard's bag button (taint), and junk-selling addons
+sell through the same call, so this one warns before (the tooltip) and after (the buyback page).
+- **The rule:** worth more on the AH when `floor(lowest * 0.95) - vendor >= 100` per item (at
+  least 1s more): the stored lowest buyout, this faction market's (a goblin house's aren't kept),
+  after its 5 % cut; the item's own price (a variant's, else its item's, `API.GetPrice`). No price,
+  no warning; a vendor price of 0 never sells.
+- **Before:** while a merchant is open (`MERCHANT_SHOW` to `MERCHANT_CLOSED`), an item's tooltip
+  gets one more line, orange: "Worth more on the AH: 2g 10s after the cut". Evaluated on its own
+  in the item post-call, **independent of the tooltip's switches** (the master switch, the vendor
+  line), keeping the forbidden-tooltip check (Codex round 1, F3). Only for a copy that can be
+  auctioned: the tooltip's GUID resolves (`C_Item.GetItemLocation`) to a bag slot
+  (`IsBagAndSlot`) and `C_Item.IsBound(location)` returns `false` (anything else: no line).
+- **After: the buyback page** (Codex round 1, F1: the page's newest entry alone misses the first
+  of two sales made before a check, as a junk seller makes them). Blizzard reads each entry's link,
+  price paid for the stack, quantity and bound flag (`GetBuybackItemInfo(i)`, `GetBuybackItemLink(i)`,
+  `Blizzard_UIPanels_Game/Mainline/MerchantFrame.lua:547-561`; 12 entries, `:2`, the oldest first).
+  A snapshot `{ link, quantity, price, bound }` per entry at `MERCHANT_SHOW`, compared with the
+  page read **on the frame after each `MERCHANT_UPDATE`**, as Blizzard's own page does (the event
+  sets a flag, its `OnUpdate` reads, `MerchantFrame.lua:96`): whether one event comes per sale is
+  unmeasured, and the probe checks it (below).
+  - **New sales:** as much of the start of the new page as possible is matched, in order, against
+    the old entries, gaps allowed (the oldest dropped from a full page, any entry bought back by
+    its slot, `MerchantFrame.lua:709`); what's left at its end is new (Codex round 2, F4: a
+    smallest-drop rule took a page `[A, B, ..., K, A]` with the last A bought back and X sold for
+    eleven new sales). Matching greedily, each new entry to the first old one after the last
+    match, gives the longest such start. A sale identical to an entry it can match (that entry
+    bought back in the same read) is missed: silent, never a wrong notice.
+  - Each new entry, not bound and with a link: worth more by the rule, with `vendor = price /
+    quantity`. No UseContainerItem hook, nothing assumed about when a sale lands, and sales through
+    any path count (Blizzard's Sell All Junk, `MerchantFrame.lua:1124`, an addon's).
+  - Then a notice of ours, top centre, lists the visit's sales worth more (up to 5, "and n more"):
+    "Sold [Item] x5 for 75s; the AH pays 10g 50s after the cut (seen 3 h ago). Check the merchant's
+    Buyback tab." It closes with its own button or `MERCHANT_CLOSED`.
+- **No "Buy back" button in v1:** the notice points to the merchant's own Buyback tab. Whether
+  `BuybackItem(i)` works from an addon's button is unmeasured, and a later version measures it
+  first.
+
+**Settings** (`GH.db.settings.guards`, only changes saved, as the tooltip lines), each its own
+switch (owner: "all of those can be enabled/disabled"), all on by default: `vendor = true` (posting
+below the vendor), `overpay = true` (buying over the market, Blizzard's dialogs and Auctionator's),
+`overpayRatio = 2` (1.5, 2, 3 or 5), `vendorSale = true` (selling to a vendor below the AH). The
+options page gets a "Guards" section in its scroll column; `/gh guard vendor|overpay|sale on/off`.
 
 **Verification:**
 - Unit tests on stubs of the sell frames, the BuyDialog and the popup: each rule's thresholds
@@ -610,7 +688,12 @@ its scroll column; `/gh guard vendor|overpay on/off`.
   and the matching auction; no Blizzard method called but the getters (`Kit.checkMethods`).
 - In game: post below vendor and above it with the guard on and off; a commodity and an item
   bought over the ratio; then the taint check (buy, close the auction house, use a bag item in
-  combat, Bugsy clean).
+  combat, Bugsy clean). Auctionator's Shopping tab: a commodity (both confirmation dialogs) and
+  an item over the ratio.
+- In game, the vendor sale (the probe records the buyback page at `MERCHANT_UPDATE`, on the next
+  frame and at `BAG_UPDATE_DELAYED`): a right-click sale, a junk seller's burst (several stacks
+  before one read), a buyback, and a full page. The next-frame read is enough if it always sees
+  the settled page; `BAG_UPDATE_DELAYED` is added only if it catches a change the other missed.
 
 **Codex consult** (gpt-6.2-astra, high):
 - Round 1: F1 (BLOCKER) the item price is per item, and the bid is the lowest sale; F2 (BLOCKER) a
@@ -624,6 +707,18 @@ its scroll column; `/gh guard vendor|overpay on/off`.
   promised for the pointer only, the warning line for the gamepad.
 - Round 3: F4, F6, F7 resolved, no new blocker. **CONSENSUS: YES** (2026-12-09). Runtime
   behaviour and taint stay to verify in game.
+
+**Second consult, on Auctionator's dialogs and the vendor sale** (gpt-6.2-astra, high, 2026-12-09):
+- Round 1: F1 (BLOCKER) the buyback page's newest entry misses the first of two sales made
+  before a check: the whole page is diffed instead, with no UseContainerItem hook; F2 Auctionator
+  defers its frames while the AH is scaled under 0.5: looked up until hooked; F3 the merchant
+  tooltip line independent of the tooltip's switches, with an explicit bag slot and `IsBound`
+  false. Confirmed: the hook points, `total / quantity`, and `rowData.price` as the unit paid
+  (never divided).
+- Round 2: F1-F3 resolved. F4 (BLOCKER) a smallest-drop diff reports old entries as new after a
+  buyback and a sale: the longest matched start, gaps allowed. `MERCHANT_UPDATE`'s timing is
+  unmeasured: read on the next frame, as Blizzard does, and checked in the probe.
+- Round 3: F4 resolved, no new blocker. **CONSENSUS: YES.**
 
 ### Repo skeleton (from GuildSpy)
 TOC `## Interface: 16001`, `X-Curse-Project-ID: 1857732`; `.pkgmeta` externals pinned (LibGlass
