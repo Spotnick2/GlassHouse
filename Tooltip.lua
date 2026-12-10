@@ -389,5 +389,8 @@ function Tooltip.Initialize()
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
         local ok, err = pcall(Tooltip.Add, tooltip, data)
         if not ok and GH.debug then GH.Say("tooltip: " .. tostring(err)) end
+        -- The vendor-sale guard's line, on its own switch (Guards.lua).
+        ok, err = pcall(GH.Guards.SaleTooltip, tooltip, data)
+        if not ok and GH.debug then GH.Say("tooltip: " .. tostring(err)) end
     end)
 end

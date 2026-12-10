@@ -25,6 +25,8 @@ GH.Say = say
 --   scanReport              = the last scan's measurements (peakKB, maxMs, rows, keys)
 --   settings                = { tooltip, lines = { lowest, stack, market, quantity, craft, vendor } }
 --                             lines keeps only what was changed (Tooltip.DEFAULTS)
+--                             guards = { vendor, overpay, overpayRatio, vendorSale }, only what was changed
+--                             (Guards.DEFAULTS)
 local function initDB()
     if type(GlassHouseDB) ~= "table" then GlassHouseDB = {} end
     local d = GlassHouseDB
@@ -36,6 +38,7 @@ local function initDB()
     d.settings = type(d.settings) == "table" and d.settings or {}
     if d.settings.tooltip == nil then d.settings.tooltip = true end
     d.settings.lines = GH.Tooltip.UseDefaults(type(d.settings.lines) == "table" and d.settings.lines or {})
+    d.settings.guards = GH.Guards.UseDefaults(type(d.settings.guards) == "table" and d.settings.guards or {})
     GH.db = d
 end
 
@@ -47,6 +50,39 @@ local function help()
     say("/gh tooltip: prices on tooltips on or off.")
     say("/gh options: the options (Options > AddOns > Glass House).")
     say("/gh line: the tooltip's lines; /gh line <name> on/off (stack: off/shift/always).")
+    say("/gh guard: the auction house guards; /gh guard <name> on/off, /gh guard ratio 1.5/2/3/5.")
+end
+
+-- The guards from the chat (#15): vendor (posting below the vendor price),
+-- overpay (buying over the market), sale (selling to a vendor below the AH), ratio.
+local GUARD_NAMES = { "vendor", "overpay", "sale" }
+local GUARD_KEYS = { vendor = "vendor", overpay = "overpay", sale = "vendorSale" }
+local function guardCmd(rest)
+    local Guards = GH.Guards
+    local name, value = rest:lower():match("^(%S*)%s*(%S*)$")
+    if name == "" then
+        local parts = {}
+        for _, k in ipairs(GUARD_NAMES) do
+            parts[#parts + 1] = k .. " " .. (Guards.IsOn(GUARD_KEYS[k]) and "on" or "off")
+        end
+        parts[#parts + 1] = "ratio " .. tostring(Guards.Ratio())
+        return say("guards: " .. table.concat(parts, ", ") .. ".")
+    end
+    if name == "ratio" then
+        local r = tonumber(value or "")
+        for _, v in ipairs(Guards.RATIOS) do
+            if v == r then
+                Guards.Set("overpayRatio", r)
+                return say("overpay guard: over " .. tostring(r) .. "x the market.")
+            end
+        end
+        return say("/gh guard ratio 1.5/2/3/5")
+    end
+    if not (name and GUARD_KEYS[name] and (value == "on" or value == "off")) then
+        return say("/gh guard " .. table.concat(GUARD_NAMES, "/") .. " on/off, or /gh guard ratio 1.5/2/3/5")
+    end
+    Guards.Set(GUARD_KEYS[name], value == "on")
+    say("guard " .. name .. ": " .. value .. ".")
 end
 
 -- The tooltip's lines from the chat, until the options window (#14).
@@ -148,6 +184,8 @@ SlashCmdList.GLASSHOUSE = function(msg)
         GH.Options.Open()
     elseif cmd == "line" or cmd == "lines" then
         lineCmd(rest)
+    elseif cmd == "guard" or cmd == "guards" then
+        guardCmd(rest)
     elseif cmd == "tooltip" then
         GH.db.settings.tooltip = not GH.db.settings.tooltip
         say("prices on tooltips " .. (GH.db.settings.tooltip and "on." or "off."))
