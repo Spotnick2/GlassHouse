@@ -3,8 +3,9 @@
 ## Know what everything is worth
 
 **Glass House** scans the whole auction house in one click, then shows on an item's tooltip the
-lowest price a scan saw for it, and how old that price is. Hover anything in your bags, a loot
-window or a chat link, and you see what it was listed for. Built for **WoW Forever**.
+lowest price a scan saw for it, and how old that price is. Hover an item in your bags, a loot
+window or a chat link, and if a scan saw it listed, you see what it was listed for. Built for
+**WoW Forever**.
 
 **Open the auction house, click Full scan, and keep playing.** The scan takes about a minute and
 doesn't freeze the game.
@@ -21,7 +22,8 @@ A live preview shows the result as you click.
 ## Guards against costly mistakes
 
 - **Posting below the vendor price?** A red "Below vendor" button covers Post, with the figures,
-  until you click to confirm. With a gamepad, the figures line is the warning.
+  until you click to confirm. With Gamepad Smart Navigation, which presses Post directly, the
+  figures line is the warning.
 - **Buying far over the market?** A red line on the purchase's confirmation, in Blizzard's window
   and in Auctionator's Shopping tab.
 - **Selling to a vendor what the auction house pays more for?** The merchant's tooltip tells you

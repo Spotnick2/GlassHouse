@@ -32,9 +32,9 @@
 - **Guards** (#15), each its own switch, all on (the options page's Guards section, or `/gh guard`):
   - **Posting below the vendor price:** when a vendor pays more than the auction would after the
     house's cut (5 % at a faction house, 15 % at a goblin one), a red "Below vendor" button covers
-    Post, with the figures under it. With a mouse, click it, then Post; it asks again if the item,
-    quantity or price changes, and after each post. With a gamepad, Post is pressed directly and
-    the red line is the only warning.
+    Post, with the figures under it. With a mouse (or a gamepad's cursor), click it, then Post; it
+    asks again if the item, quantity or price changes, and after each post. Gamepad Smart
+    Navigation presses Post directly, so there the red line is the only warning.
   - **Buying over the market:** a red line on the purchase's confirmation when the price per item
     is over 2x the market value (1.5x, 3x or 5x in the options): Blizzard's Buy Now and buyout
     confirmations, and Auctionator's Shopping tab when it's loaded. Not for bids, variants ("of

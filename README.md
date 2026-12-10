@@ -1,7 +1,7 @@
 # Glass House
 
 A World of Warcraft: Forever addon for the auction house: one click scans the whole auction house,
-and every item's tooltip then shows its lowest price and when it was seen. Glass House also warns
+and an item's tooltip then shows the lowest buyout a scan saw for it, and when. Glass House also warns
 before you post below the vendor price, buy far over the market, or sell to a vendor something
 the auction house pays more for.
 
@@ -48,9 +48,9 @@ Three warnings, each with its own switch, all on by default. They add a warning 
 action for you: the game's own buttons still post, buy and sell.
 - **Posting below the vendor price:** when a vendor pays more than the auction would after the
   house's cut (5 % at a faction house, 15 % at a goblin one), a red **Below vendor** button covers
-  Post, with the figures under it. With a mouse, click it, then Post; it asks again if the item,
-  the quantity or a price changes, and after each post. With a gamepad, Post is pressed directly,
-  so the figures line under it is the only warning.
+  Post, with the figures under it. With a mouse (or a gamepad's cursor), click it, then Post; it
+  asks again if the item, the quantity or a price changes, and after each post. Gamepad Smart
+  Navigation presses Post directly, so there the figures line under it is the only warning.
 - **Buying over the market:** a red line on the purchase's confirmation when the price per item is
   over 2x the market value (or 1.5x, 3x or 5x). It covers Blizzard's Buy Now and buyout
   confirmations, and Auctionator's Shopping tab when Auctionator is loaded. It doesn't warn for
