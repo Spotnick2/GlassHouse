@@ -10,9 +10,9 @@ the auction house pays more for.
 ## What it does
 
 ### A full scan in one click
-Open the auction house and click **Full scan**, beside your gold at the bottom of the window. The
-same button is in the **Glass House** tab, and `/gh scan` works too. The scan reads every auction
-in about a minute without freezing the game, and keeps each item's lowest price per item.
+Open the auction house and click **Full scan**, beside your gold at the bottom of the window, or
+**Scan auction house** in the **Glass House** tab (`/gh scan` works too). The scan reads every
+auction in about a minute without freezing the game, and keeps each item's lowest price per item.
 Weapons and armor also keep a price for each variant ("of the Bear").
 
 - The server allows a full scan about every 15 minutes. The button greys out with the time left
@@ -24,13 +24,16 @@ Weapons and armor also keep a price for each variant ("of the Bear").
   with your faction's prices.
 
 ### Prices on tooltips
-Every item's tooltip shows **Lowest buyout · each**, and with Shift held the price of a full
-stack. A grey line at the bottom says how old the prices are ("Seen 3 h ago"). An item variant you
-have no price for shows its item's lowest price, marked as any variant.
+An item's tooltip shows **Lowest buyout · each**, and with Shift held the price of a full stack.
+The price is the lowest buyout from the newest scan that listed the item. A grey line at the
+bottom says how old it is ("Seen 3 h ago"): an item missing from later scans keeps its last price,
+so it may no longer be listed. An item no scan has listed shows no price. A variant you have no
+price for shows its item's lowest price, marked as any variant.
 
 More lines can be turned on, each on its own:
-- **Market value**: a price one cheap auction can't skew, from the cheapest 15 % of the quantity
-  listed.
+- **Market value**: the average price of the cheapest 15 % of the units listed (at least one), so
+  it reflects more than the single cheapest auction. On a thin market, one cheap auction can
+  still make up that whole share.
 - **Available quantity**: how many are listed, in how many auctions.
 - **Stack price**: never, with Shift (the default) or always.
 - **Crafting cost and profit**: per item made, with the profit after the auction house's cut.
@@ -45,8 +48,9 @@ Three warnings, each with its own switch, all on by default. They add a warning 
 action for you: the game's own buttons still post, buy and sell.
 - **Posting below the vendor price:** when a vendor pays more than the auction would after the
   house's cut (5 % at a faction house, 15 % at a goblin one), a red **Below vendor** button covers
-  Post, with the figures under it. Click it, then Post. It asks again if the item, the quantity or
-  a price changes, and after each post.
+  Post, with the figures under it. With a mouse, click it, then Post; it asks again if the item,
+  the quantity or a price changes, and after each post. With a gamepad, Post is pressed directly,
+  so the figures line under it is the only warning.
 - **Buying over the market:** a red line on the purchase's confirmation when the price per item is
   over 2x the market value (or 1.5x, 3x or 5x). It covers Blizzard's Buy Now and buyout
   confirmations, and Auctionator's Shopping tab when Auctionator is loaded. It doesn't warn for
@@ -82,9 +86,9 @@ guards.
 
 ## Good to know
 
-- **Prices come from your own scans.** Glass House shows what the auction house listed when you
-  last scanned, and "Seen 3 h ago" says how old that is. It doesn't share prices with other
-  players or accounts in this version.
+- **Prices come from your own scans.** Glass House shows what the auction house listed when a
+  scan last saw the item, and "Seen 3 h ago" says how old that is. It doesn't share prices with
+  other players or accounts in this version.
 - **One market per faction.** Prices are kept per ruleset and faction (PvE Horde, PvE Alliance...).
   A character on the same ruleset and faction sees the same prices, whichever server it is on.
 - **Memory:** every item and variant seen is kept as one number, so a full set (about 35 000 on
