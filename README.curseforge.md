@@ -1,4 +1,4 @@
-![Glass House: auction prices for WoW Forever](https://raw.githubusercontent.com/Spotnick2/GlassHouse/main/docs/screenshots/ah-tab.png)
+![Glass House: auction prices for WoW Forever](https://media.forgecdn.net/attachments/2370/535/ah-tab-png.png)
 
 ## Know what your items sell for
 
@@ -17,7 +17,7 @@ on more as you like: a market value (the average of the cheapest 15 % listed), h
 crafting cost and profit, and a highlight when a vendor pays more than the auction house would.
 A live preview shows the result as you click.
 
-![The options page, with a live preview of the tooltip](https://raw.githubusercontent.com/Spotnick2/GlassHouse/main/docs/screenshots/options.png)
+![The options page, with a live preview of the tooltip](https://media.forgecdn.net/attachments/2370/536/options-png.png)
 
 ## Guards against costly mistakes
 
