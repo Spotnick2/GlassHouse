@@ -287,11 +287,27 @@ jobs:
           # takes only those two (Codex, #69). Directory entries count too: a
           # stray `Core/Init.lua/` next to the file `Core/Init.lua` makes
           # WowUp's install fail, and two builds of one commit have the same
-          # ones (Codex, PortalRoulette #61; #103).
+          # ones (Codex, PortalRoulette #61; #103). The file must also end where
+          # its end-of-central-directory record says: Python ignores bytes after
+          # the record's comment, but yauzl takes the last record and rejects
+          # the zip unless its comment ends the file (Codex, Priestly #156;
+          # #153).
           same_zip() {
             python3 - "$1" "$2" <<'PY'
           import hashlib, sys, zipfile
+          def check_end(path):
+              with open(path, "rb") as f:
+                  data = f.read()
+              if len(data) < 22:
+                  raise ValueError("shorter than an end-of-central-directory record")
+              at = data.rfind(b"PK\x05\x06", max(0, len(data) - 22 - 0xFFFF), len(data) - 18)
+              if at < 0:
+                  raise ValueError("no end-of-central-directory record")
+              comment = int.from_bytes(data[at + 20:at + 22], "little")
+              if at + 22 + comment != len(data):
+                  raise ValueError(f"the end record's comment ends at {at + 22 + comment}, the file at {len(data)}")
           def entries(path):
+              check_end(path)
               found = []
               with zipfile.ZipFile(path) as z:
                   for i in z.infolist():
@@ -310,6 +326,11 @@ jobs:
           sys.exit(0 if same else 1)
           PY
           }
+          # Every lookup a decision reads is a standalone assignment, which
+          # fails the job under `bash -e` when gh fails. Inside an `if`, a `[ ]`
+          # or a pipe, a failed lookup would read as "no such asset" or "not a
+          # draft" and the run would act on it (Codex, GlassMiniMap #73; #139).
+          # Not a function called from a condition either: bash ignores -e there.
           asset=""
           if gh release view "$TAG" "${repo[@]}" > /dev/null 2>&1; then
             echo "$TAG already has a release: completing it"
@@ -317,12 +338,13 @@ jobs:
             # state. It still holds its name, and gh refuses to upload over a
             # name that exists, so a retry deletes every unfinished asset
             # first, the zip's or release.json's. Finished assets are kept.
-            gh release view "$TAG" "${repo[@]}" --json assets \
-              --jq '.assets[] | select(.state != "uploaded") | .apiUrl' |
-              while read -r url; do
-                echo "deleting an unfinished asset: $url"
-                gh api -X DELETE "${url#https://api.github.com/}"
-              done
+            unfinished=$(gh release view "$TAG" "${repo[@]}" --json assets \
+              --jq '.assets[] | select(.state != "uploaded") | .apiUrl')
+            while read -r url; do
+              [ -n "$url" ] || continue
+              echo "deleting an unfinished asset: $url"
+              gh api -X DELETE "${url#https://api.github.com/}"
+            done <<< "$unfinished"
             # A zip already there is kept only if it is the package `check`
             # built and checked: an earlier run's, or one uploaded by hand
             # that matches. Another one is replaced on a draft, and stops the
@@ -339,13 +361,19 @@ jobs:
               if same_zip gh/stored.zip "$ZIP"; then
                 echo "keeping $stored: it is the package check built"
                 asset="$stored"
-              elif [ "$(gh release view "$TAG" "${repo[@]}" --json isDraft --jq .isDraft)" = true ]; then
-                echo "replacing the draft's $stored: not the package check built"
-                gh release delete-asset "$TAG" "$stored" "${repo[@]}" --yes
               else
-                echo "$TAG is published with $stored, which is not the package check built."
-                echo "Not replaced. Repair by hand (delete the asset and run again), or delete the release and run again."
-                exit 1
+                # Looked up only on a mismatch, so a retry whose assets match
+                # needs no extra call (Codex on wow-dev-tools #140). A standalone
+                # assignment: a failed lookup stops the job.
+                draft=$(gh release view "$TAG" "${repo[@]}" --json isDraft --jq .isDraft)
+                if [ "$draft" = true ]; then
+                  echo "replacing the draft's $stored: not the package check built"
+                  gh release delete-asset "$TAG" "$stored" "${repo[@]}" --yes
+                else
+                  echo "$TAG is published with $stored, which is not the package check built."
+                  echo "Not replaced. Repair by hand (delete the asset and run again), or delete the release and run again."
+                  exit 1
+                fi
               fi
             fi
             gh release edit "$TAG" "${repo[@]}" --title "$title" --notes-file out/notes.md --prerelease="$pre"
@@ -364,8 +392,9 @@ jobs:
           echo "the zip is stored as $asset"
           jq -c --arg f "$asset" '.releases[0].filename = $f' out/release.json > gh/release.json
           cat gh/release.json
-          if gh release view "$TAG" "${repo[@]}" --json assets \
-               --jq '.assets[] | select(.state == "uploaded") | .name' | grep -qx 'release\.json'; then
+          uploaded=$(gh release view "$TAG" "${repo[@]}" --json assets \
+            --jq '.assets[] | select(.state == "uploaded") | .name')
+          if grep -qx 'release\.json' <<< "$uploaded"; then
             gh release download "$TAG" "${repo[@]}" -p release.json -O gh/stored.json --clobber
             # The whole file, slurped: one JSON document equal to this run's.
             # Without -s, jq -e answers for the last document only, so a file
@@ -377,15 +406,18 @@ jobs:
             if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' gh/stored.json 2> /dev/null &&
                jq -es --slurpfile want gh/release.json 'length == 1 and . == $want' gh/stored.json > /dev/null; then
               echo "keeping the release.json an earlier run uploaded: it is this one"
-            elif [ "$(gh release view "$TAG" "${repo[@]}" --json isDraft --jq .isDraft)" = true ]; then
-              echo "replacing the draft's release.json"
-              gh release upload "$TAG" gh/release.json "${repo[@]}" --clobber
             else
-              echo "$TAG is published with another release.json:"
-              cat gh/stored.json
-              echo "Not replaced: a failed upload would leave the release without one."
-              echo "Repair by hand (delete the asset, upload gh/release.json), or delete the release and run again."
-              exit 1
+              draft=$(gh release view "$TAG" "${repo[@]}" --json isDraft --jq .isDraft)   # on a mismatch only, as above
+              if [ "$draft" = true ]; then
+                echo "replacing the draft's release.json"
+                gh release upload "$TAG" gh/release.json "${repo[@]}" --clobber
+              else
+                echo "$TAG is published with another release.json:"
+                cat gh/stored.json
+                echo "Not replaced: a failed upload would leave the release without one."
+                echo "Repair by hand (delete the asset, upload gh/release.json), or delete the release and run again."
+                exit 1
+              fi
             fi
           else
             gh release upload "$TAG" gh/release.json "${repo[@]}"
