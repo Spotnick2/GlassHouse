@@ -1,10 +1,11 @@
 # Changelog
 
-## v0.1.0 (in development)
+## v0.1.0
 
-- The project starts: the plan (`docs/PLAN.md`) and the scaffold.
-- **Full scan**: a scan button under the auction house (or `/gh scan`) reads every auction in
-  about a minute, without freezing the game, and keeps each item's lowest price. Weapons and armor
+- **Full scan**: the Full scan button beside the gold at the bottom of the auction house (or Scan
+  auction house in the Glass House tab, or `/gh scan`) reads every auction in about a minute,
+  without freezing the game, and keeps each item's lowest price. An item missing from a later scan
+  keeps its last price, with when it was seen. Weapons and armor
   keep a price per variant ("of the Bear") too. The server allows one about every 15 minutes: the
   button greys out with the time left on it (12:34), and its tooltip says when the last scan was.
   Full scans run at a faction auction house only: the goblin houses (Booty Bay, Gadgetzan,
@@ -23,7 +24,7 @@
   last scan was, the prices saved and the last scan's figures, and an example tooltip with your
   settings with the button to configure them under it.
 - **Market value and quantity**: each scan also keeps, per item, how many are listed in how many
-  auctions, and a market value one cheap auction can't skew (the cheapest 15 % of the quantity).
+  auctions, and a market value: the average price of the cheapest 15 % of the units listed.
   `/gh price <item>` shows them.
 - **For other addons**: `GlassHouse.API.GetPrice(item)`, `GetMarket(item)` and a callback when
   prices change (`docs/API.md`), to price a craft's reagents, for example.
@@ -31,8 +32,9 @@
 - **Guards** (#15), each its own switch, all on (the options page's Guards section, or `/gh guard`):
   - **Posting below the vendor price:** when a vendor pays more than the auction would after the
     house's cut (5 % at a faction house, 15 % at a goblin one), a red "Below vendor" button covers
-    Post, with the figures under it. Click it, then Post; it asks again if the item, quantity or
-    price changes, and after each post. With a gamepad, the red line is the warning.
+    Post, with the figures under it. With a mouse (or a gamepad's cursor), click it, then Post; it
+    asks again if the item, quantity or price changes, and after each post. Gamepad Smart
+    Navigation presses Post directly, so there the red line is the only warning.
   - **Buying over the market:** a red line on the purchase's confirmation when the price per item
     is over 2x the market value (1.5x, 3x or 5x in the options): Blizzard's Buy Now and buyout
     confirmations, and Auctionator's Shopping tab when it's loaded. Not for bids, variants ("of
