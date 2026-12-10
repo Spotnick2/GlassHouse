@@ -1,6 +1,6 @@
 ![Glass House: auction prices for WoW Forever](https://raw.githubusercontent.com/Spotnick2/GlassHouse/main/docs/screenshots/ah-tab.png)
 
-## Know what everything is worth
+## Know what your items sell for
 
 **Glass House** scans the whole auction house in one click, then shows on an item's tooltip the
 lowest price a scan saw for it, and how old that price is. Hover an item in your bags, a loot
