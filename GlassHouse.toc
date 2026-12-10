@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: |cff7fd4ffGlass|r House
-## Notes: A full auction house scan, prices and when they were seen on every tooltip, shared with your other account and your guild if you want. /gh
+## Notes: A full auction house scan, with prices and when they were seen on every tooltip, and guards against selling below the vendor price or overpaying. /gh
 ## Author: Spotnick
 ## Version: @project-version@
 ## X-License: MIT

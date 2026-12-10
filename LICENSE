@@ -19,3 +19,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+Third-party code shipped in this addon
+--------------------------------------------------------------------------------
+
+Libs/LibAHTab: LibAHTab by plusmouse, MIT License (Libs/LibAHTab/LICENSE),
+copied at commit 2ddbec5 (revision 5).
+
+Libs/LibStub: LibStub by Kaelten, Cladhaire, ckknight, Mikk, Ammo, Nevcairiel
+and joshborke, placed in the public domain (Libs/LibStub/LICENSE.txt).
+
+Neither bundles another library.

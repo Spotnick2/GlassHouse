@@ -1,9 +1,9 @@
 # Changelog
 
-## v0.1.0 (in development)
+## v0.1.0
 
-- The project starts: the plan (`docs/PLAN.md`) and the scaffold.
-- **Full scan**: a scan button under the auction house (or `/gh scan`) reads every auction in
+- **Full scan**: a Full scan button beside the gold at the bottom of the auction house (also in the
+  Glass House tab, or `/gh scan`) reads every auction in
   about a minute, without freezing the game, and keeps each item's lowest price. Weapons and armor
   keep a price per variant ("of the Bear") too. The server allows one about every 15 minutes: the
   button greys out with the time left on it (12:34), and its tooltip says when the last scan was.
