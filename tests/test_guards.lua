@@ -180,6 +180,16 @@ check(not coverShown(), "  without the bid, its 50g buyout: no cover")
 set(itemSell, { buyout = 5200 })
 check(coverShown(), "  a 52s buyout, 49s 40c after the cut: the cover")
 
+-- An item posts its bid and its buyout: a change to the buyout alone asks
+-- again, though the bid is the threshold (Codex on #32).
+set(itemSell, { bid = 1000, buyout = 10000 })
+check(coverShown(), "a 10s bid, 1g buyout, against a 50s vendor: the cover")
+post.cover._scripts.OnClick(post.cover)
+set(itemSell, { buyout = 2000 })
+check(coverShown(), "  acknowledged, then the buyout lowered to 20s, the bid kept: asked again")
+post.cover._scripts.OnClick(post.cover)
+set(itemSell, { bid = false, buyout = 5200 })
+
 -- Elsewhere than a faction house the cut is 15 %: 56s sells for 47s 60c.
 set(itemSell, { buyout = 5600 })
 check(not coverShown(), "56s at a faction house (53s 20c after 5 %): no cover")

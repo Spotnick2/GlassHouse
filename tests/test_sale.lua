@@ -20,9 +20,12 @@ WoW.buyback = {}
 function GetNumBuybackItems() return #WoW.buyback end
 function GetBuybackItemInfo(i)
     local e = WoW.buyback[i]
-    if e then return "Thing", 134, e.price, e.qty, -1, true, e.bound == true end
+    if not e then return end
+    local bound = e.bound == true
+    if e.boundUnknown then bound = nil end      -- a row the client hasn't filled in yet
+    return "Thing", 134, e.price, e.qty, -1, true, bound
 end
-function GetBuybackItemLink(i) local e = WoW.buyback[i]; return e and e.link end
+function GetBuybackItemLink(i) local e = WoW.buyback[i]; if e and not e.loading then return e.link end end
 local function entry(id, qty, bound, bonus)
     return { link = WoW.link(id, bonus), qty = qty, price = WoW.items[id].sell * qty, bound = bound == true }
 end
@@ -203,6 +206,35 @@ sell(entry(WOOL, 20))
 WoW.fire("MERCHANT_UPDATE")
 WoW.tick(0.02)
 eq(#Guards.sale.sold, 2, "wool x20 for 10s: 50c each against 9s 50c after the cut, listed")
+WoW.fire("MERCHANT_CLOSED")
+
+-- A row still loading at the show (its link missing) makes the page unreadable:
+-- once it loads, the earlier visits' rows aren't new (Codex on #32).
+WoW.buyback = { entry(CLOTH, 1), entry(SWORD, 1), entry(CLOTH, 3) }
+WoW.buyback[1].loading = true
+eq(Guards.ReadPage(), nil, "a row without its link: the page is unreadable")
+WoW.buyback[1].loading, WoW.buyback[2].boundUnknown = nil, true
+eq(Guards.ReadPage(), nil, "  a row without its bound flag: unreadable too")
+WoW.buyback[1].loading, WoW.buyback[2].boundUnknown = true, nil
+WoW.fire("MERCHANT_SHOW")
+check(Guards.sale.page == nil, "  no snapshot at the show")
+WoW.buyback[1].loading = nil
+WoW.fire("MERCHANT_UPDATE")
+WoW.tick(0.02)
+check(not shown() and #Guards.sale.sold == 0, "  the link loads, nothing sold: nothing listed")
+sell(entry(CLOTH, 4))
+WoW.fire("MERCHANT_UPDATE")
+WoW.tick(0.02)
+eq(#Guards.sale.sold, 1, "  then a sale: only it")
+WoW.buyback[2].loading = true
+sell(entry(CLOTH, 5))
+WoW.fire("MERCHANT_UPDATE")
+WoW.tick(0.02)
+eq(#Guards.sale.sold, 1, "  a read with a row loading: skipped, the snapshot kept")
+WoW.buyback[2].loading = nil
+WoW.fire("MERCHANT_UPDATE")
+WoW.tick(0.02)
+eq(#Guards.sale.sold, 2, "  the next full read: the sale it missed, once")
 WoW.fire("MERCHANT_CLOSED")
 
 -- Every widget method called exists on Forever's build.

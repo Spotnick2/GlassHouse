@@ -165,23 +165,28 @@ function Guards.PostValues(sf, commodity)
     local itemID = plain(call(C_Item.GetItemID, loc), "number")
     if not itemID then return nil end
     local link = plain(call(C_Item.GetItemLink, loc), "string")
-    local unit
+    local unit, bid, buyout
     if commodity then
         unit = plain(method(sf, "GetUnitPrice"), "number")
     else
-        local bid, buyout = method(sf, "GetPrice")
-        unit = plain(bid, "number") or plain(buyout, "number")
+        bid, buyout = method(sf, "GetPrice")
+        bid, buyout = plain(bid, "number"), plain(buyout, "number")
+        unit = bid or buyout
     end
     if not unit or unit <= 0 then return nil end
     local vendor = Guards.VendorPrice(link or itemID)
     if not vendor then return nil end
     local after = math.floor(unit * (1 - Guards.Cut()))
     return { itemID = itemID, link = link, qty = plain(method(sf, "GetQuantity"), "number") or 0, unit = unit,
-        vendor = vendor, after = after, below = vendor > after }
+        bid = bid, buyout = buyout, vendor = vendor, after = after, below = vendor > after }
 end
 
+-- What an acknowledgement covers: the item, the quantity and every price
+-- posted. An item posts its bid and its buyout, so a buyout-only change asks
+-- again too, though the bid stays the threshold (Codex on #32).
 local function sameValues(a, b)
     return a ~= nil and b ~= nil and a.itemID == b.itemID and a.link == b.link and a.qty == b.qty and a.unit == b.unit
+        and a.bid == b.bid and a.buyout == b.buyout
 end
 
 local function postTip(self)
@@ -535,15 +540,21 @@ function Guards.SaleTooltip(tooltip, data)
 end
 
 -- The buyback page, oldest first (MerchantFrame.lua:547-561 reads the same):
--- { link, qty, price (paid for the stack), bound } per entry; nil when unreadable.
+-- { link, qty, price (paid for the stack), bound } per entry; nil when
+-- unreadable. A row not fully readable (its link still loading: Blizzard's
+-- MerchantFrameItem_UpdateQuality allows a missing one) makes the whole page
+-- unreadable: kept as a snapshot, it would match nothing once it loaded and
+-- every row after it would read as new (Codex on #32).
 function Guards.ReadPage()
     local n = plain(call(rawget(_G, "GetNumBuybackItems")), "number")
     if not n then return nil end
     local page = {}
     for i = 1, n do
         local _, _, price, qty, _, _, bound = call(rawget(_G, "GetBuybackItemInfo"), i)
-        page[i] = { link = plain(call(rawget(_G, "GetBuybackItemLink"), i), "string"), qty = plain(qty, "number"),
-            price = plain(price, "number"), bound = bound == true }
+        local e = { link = plain(call(rawget(_G, "GetBuybackItemLink"), i), "string"), qty = plain(qty, "number"),
+            price = plain(price, "number"), bound = plain(bound, "boolean") }
+        if not (e.link and e.qty and e.price and e.bound ~= nil) then return nil end
+        page[i] = e
     end
     return page
 end
