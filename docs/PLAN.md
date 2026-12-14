@@ -261,8 +261,9 @@ holds:
   (owner, 2026-12-09). A change there redraws the tab's example;
 - later, sync and guild status (M3, M5).
 
-The small button by the gold stays, hidden while the tab shows (the same control twice on one
-screen).
+The tab's button is the only scan button, with `/gh scan`. A small one by the gold, hidden while
+the tab showed, was removed in #36: other addons' views use that strip (Auctionator's Selling
+mini-tabs), and the control, raised above the window's frames, covered them.
 
 **The options panel.** One page under Options → AddOns → Glass House (the owner's choice,
 2026-12-09, over the LibGlass window this plan first had): Blizzard's own widgets, no LibGlass to
@@ -453,7 +454,7 @@ same comparison.
   - its few bid-only items aren't market prices. Reading its list is a separate idea, not in v1.
 
 **The tab's placement:** it's created once, after `AuctionHouseFrame` and its tabs exist. Its
-content frame is parented to the AH frame. The small button by the gold stays outside that frame.
+content frame is parented to the AH frame.
 
 **API v1 additions** (`docs/API.md`, nothing existing changes). #14 asks for every new value:
 - `GetMarket(item) → marketCopper, quantity, auctions, seenAt` for the base key; nil without stats.

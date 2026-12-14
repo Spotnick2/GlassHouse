@@ -19,8 +19,8 @@
 --     Auctions read ...          |
 -- The button has its own place on the heading's row: in game the example once
 -- failed to show, and a button anchored under it went with it (#28).
--- The last scan's time shows once, at the top. The small button by the gold is
--- hidden while the tab shows: the same control twice on one screen.
+-- The last scan's time shows once, at the top. This is the only scan button
+-- (the small one by the gold went in #36), with /gh scan.
 
 GlassHouse = GlassHouse or {}
 local GH = GlassHouse
@@ -290,15 +290,11 @@ local function build()
     layout()
 
     frame:SetScript("OnShow", function()
-        local small = Scan.SmallControl()
-        if small then small:Hide() end
         drawSummary()
         drawPreview()
         Scan.UpdateUI()
     end)
     frame:SetScript("OnHide", function()
-        local small = Scan.SmallControl()
-        if small then small:Show() end
         if previewTip then previewTip:Hide() end   -- none before the first show
     end)
 end

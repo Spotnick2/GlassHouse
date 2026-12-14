@@ -23,16 +23,14 @@ end
 
 -- A full scan through the button, then a tooltip with its price.
 WoW.fire("AUCTION_HOUSE_SHOW")
-local button = GlassHouse.Scan.SmallControl()
-check(button, "the Full scan button is on the auction house")
-eq(select(2, button:GetPoint(1)), AuctionHouseFrame.MoneyFrameBorder, "  right of the gold")
+local button = GlassHouse.Tab.control
+check(button, "the scan button is in the Glass House tab")
 button._scripts.OnEnter(button)
 button._scripts.OnLeave(button)
-eq(button:GetText(), "Full scan", "the button reads Full scan")
+eq(button:GetText(), "Scan auction house", "the button reads Scan auction house")
 button._scripts.OnClick(button)
 eq(button:GetText(), "Cancel", "  then Cancel while it fetches")
 check(button.bar:IsShown() and not button.status:IsShown(), "  with the progress bar in the status line's place")
-check(button:GetFrameLevel() > AuctionHouseFrame:GetFrameLevel(), "  above the auction house's own frames")
 WoW.ah.live = true
 WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 for _ = 1, 10 do WoW.tick() end
@@ -67,7 +65,7 @@ check(tipHas("Next scan available", "in " .. later) and button:GetText() == late
 button._scripts.OnLeave(button)
 WoW.epoch = WoW.epoch + 15 * 60
 GlassHouse.Scan.UpdateUI()
-check(button:GetText() == "Full scan" and button:IsEnabled(), "15 minutes later it's Full scan again")
+check(button:GetText() == "Scan auction house" and button:IsEnabled(), "15 minutes later it's Scan auction house again")
 
 -- A late answer to a cancelled wait starts the 15 minutes but saves nothing:
 -- the tooltip keeps the last saved scan (Codex on #17).
