@@ -241,7 +241,7 @@ a copy another addon already loaded. The tab (laid out after the owner's UX revi
 holds:
 - "Auction prices": the "Scan auction house" button, with its status beside it in one stable
   place (ready in green, the countdown greyed, progress, the outcome or a refusal), the bar and
-  Cancel (the same control as the small one, built by `Scan.NewControl`);
+  Cancel (built by `Scan.NewControl`);
 - one line with the last scan, once: "Last scanned 3 h ago, at 01:01 · Horde, PvE" (the clock
   time only within a day), "No scan yet", or "Saving the scan now"; then the one instruction,
   "Keep the auction house open until the scan finishes.";
