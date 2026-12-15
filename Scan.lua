@@ -478,14 +478,13 @@ events:SetScript("OnEvent", function(_, event)
 end)
 
 --------------------------------------------------------------------------------
--- The scan's controls: a button, its status line and a progress bar. One sits
--- in the window's bottom strip right of the gold (MoneyFrameBorder,
--- Blizzard_AuctionHouseFrame.xml): free on every tab, while the strip's right
--- end holds Cancel Auction and the Buyout buttons. The Glass House tab has a
--- large one (Tab.lua). Every control shows the same state.
+-- The scan's control: a button, its status line and a progress bar, in the
+-- Glass House tab (Tab.lua). A small one by the gold went in #36: other
+-- addons' views use that strip (Auctionator's Selling mini-tabs), and it
+-- covered them.
 --------------------------------------------------------------------------------
 
-local ui                                   -- the small one by the gold
+local ticker                               -- the controls' refresh, while the auction house is open
 local controls = {}
 
 -- The status line's text, whether the button can start a scan, and during a
@@ -648,29 +647,14 @@ function Scan.NewControl(parent, w, h, barW, barH, idleText)
     return c
 end
 
--- The small control by the gold (nil before the auction house first opened).
-function Scan.SmallControl() return ui end
-
+-- The controls follow the scan four times a second while the auction house is open.
 function Scan.ShowUI()
-    if not ui then
-        local parent = rawget(_G, "AuctionHouseFrame")
-        if not parent then return end
-        ui = Scan.NewControl(parent, 100, 22, 260, 16, "Full scan")
-        local gold = parent.MoneyFrameBorder
-        if gold then
-            ui:SetPoint("LEFT", gold, "RIGHT", 8, 0)
-        else
-            ui:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 172, 4)
-        end
-        -- Above the window's own frames (its tabs, insets), so nothing covers the status.
-        ui:SetFrameLevel(parent:GetFrameLevel() + 20)
-    end
-    if ui.ticker then ui.ticker:Cancel() end
-    ui.ticker = C_Timer.NewTicker(0.25, Scan.UpdateUI)
+    if ticker then ticker:Cancel() end
+    ticker = C_Timer.NewTicker(0.25, Scan.UpdateUI)
 end
 
 function Scan.HideUI()
-    if ui and ui.ticker then ui.ticker:Cancel(); ui.ticker = nil end
+    if ticker then ticker:Cancel(); ticker = nil end
 end
 
 GH._test = GH._test or {}

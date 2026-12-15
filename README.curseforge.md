@@ -7,7 +7,7 @@ lowest price a scan saw for it, and how old that price is. Hover an item in your
 window or a chat link, and if a scan saw it listed, you see what it was listed for. Built for
 **WoW Forever**.
 
-**Open the auction house, click Full scan, and keep playing.** The scan takes about a minute and
+**Open the auction house, click Scan auction house in its Glass House tab, and keep playing.** The scan takes about a minute and
 doesn't freeze the game.
 
 ## Only the lines you want
@@ -37,7 +37,8 @@ posting, buying and selling.
 The first public version: the full scan, prices on tooltips, the options page, a Glass House tab
 in the auction house, and the guards.
 
-**Get started:** open the auction house, click **Full scan**, then hover any item. `/gh` lists
+**Get started:** open the auction house, click **Scan auction house** in its **Glass House** tab, then
+hover any item. `/gh` lists
 the commands.
 
 **[Full guide, commands & limits](https://github.com/Spotnick2/GlassHouse#readme)** · **[Report a bug or suggest a feature](https://github.com/Spotnick2/GlassHouse/issues)**

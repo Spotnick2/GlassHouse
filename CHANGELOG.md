@@ -2,8 +2,8 @@
 
 ## v0.1.0
 
-- **Full scan**: the Full scan button beside the gold at the bottom of the auction house (or Scan
-  auction house in the Glass House tab, or `/gh scan`) reads every auction in about a minute,
+- **Full scan**: Scan auction house in the Glass House tab of the auction house (or `/gh scan`)
+  reads every auction in about a minute,
   without freezing the game, and keeps each item's lowest price. An item missing from a later scan
   keeps its last price, with when it was seen. Weapons and armor
   keep a price per variant ("of the Bear") too. The server allows one about every 15 minutes: the

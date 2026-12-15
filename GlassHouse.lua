@@ -44,7 +44,7 @@ end
 
 local function help()
     say("version " .. GH.VERSION .. ".")
-    say("/gh scan: a full scan (the auction house open; or its Full scan button).")
+    say("/gh scan: a full scan (the auction house open; or the Glass House tab's button).")
     say("/gh status: the prices held and the next full scan.")
     say("/gh price <item link or itemID>: one item's price.")
     say("/gh tooltip: prices on tooltips on or off.")

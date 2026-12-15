@@ -1,8 +1,8 @@
 -- The Glass House tab in the auction house (docs/PLAN.md "The tab"): made
 -- once through LibAHTab at the first auction house window, its frame hidden
--- until its tab is clicked, the large scan control in step with the small
--- one, the last scan's figures, the small control hidden while the tab shows,
--- Blizzard's tabs hiding it again, and the way to the options page.
+-- until its tab is clicked, the scan control (the only one: none by the gold
+-- since #36) refreshed while the auction house is open, the last scan's
+-- figures, Blizzard's tabs hiding it again, and the way to the options page.
 dofile("tests/wow_stubs.lua")
 dofile("tests/harness.lua")
 
@@ -24,8 +24,13 @@ local tabButton = LibAHTab:GetButton("GlassHouse")
 eq(tabButton:GetText(), "Glass House", "  named Glass House")
 check(not Tab.frame:IsShown(), "  its frame hidden until the tab is clicked")
 eq(Tab.frame:GetParent(), ah, "  and parented to the auction house window")
-local small = Scan.SmallControl()
-check(small and small:IsShown(), "the small button by the gold stays")
+check(Scan.SmallControl == nil, "no scan button by the gold (#36): it covered other addons' views")
+for _, f in ipairs(WoW.frames) do
+    if f ~= Tab.control and f.GetText and f.GetParent and f:GetParent() == ah
+        and (f:GetText() == "Full scan" or f:GetText() == "Scan auction house") then
+        check(false, "  a scan button parented to the auction house window itself")
+    end
+end
 
 WoW.fire("AUCTION_HOUSE_CLOSED")
 WoW.fire("AUCTION_HOUSE_SHOW")
@@ -39,7 +44,6 @@ tabButton._scripts.OnClick(tabButton)
 check(Tab.frame:IsVisible(), "clicking the tab shows its frame")
 eq(ah.title, "Glass House", "  the window's title says Glass House")
 check(tabButton._selected, "  its tab is selected")
-check(not small:IsShown(), "  the small button is hidden while the tab shows")
 eq(Tab.control:GetText(), "Scan auction house", "the tab's large button reads Scan auction house")
 local r, g = Tab.control.status:GetTextColor()
 check(Tab.control.status:GetText():find("Ready", 1, true) and g > 0.9 and r < 0.6, "  its status beside it: ready, in green")
@@ -125,7 +129,7 @@ quantity:SetChecked(false)
 quantity._scripts.OnClick(quantity)
 GH.Options.panel:Hide()
 
--- A scan from the tab's button: both controls follow it, then the summary.
+-- A scan from the tab's button: its control follows it, then the summary.
 WoW.ah.rows = {
     { id = CLOTH, count = 20, buyout = 2000, link = WoW.link(CLOTH) },
     { id = CLOTH, count = 3, buyout = 271, link = WoW.link(CLOTH) },
@@ -136,8 +140,12 @@ Tab.control._scripts.OnClick(Tab.control)
 eq(Scan.Phase(), "waiting", "the tab's button starts a scan")
 Scan.UpdateUI()
 eq(Tab.control:GetText(), "Cancel", "  it reads Cancel")
-eq(small:GetText(), "Cancel", "  and so does the small one")
 check(Tab.control.bar:IsShown(), "  its bar shows")
+-- The ticker moves the wait's seconds with no other call (it went with the
+-- small control before #36: the tab's status needs it alone).
+WoW.advance(3)
+check(Tab.control.bar.text:GetText():find("Waiting for the server... 3 s", 1, true),
+    "  the open auction house's ticker moves the wait: " .. tostring(Tab.control.bar.text:GetText()))
 WoW.ah.live = true
 WoW.fire("REPLICATE_ITEM_LIST_UPDATE")
 local guard = 0
@@ -194,7 +202,6 @@ check(ah:IsShown(), "  with the auction house still open")
 -- Blizzard's own tab: SetDisplayMode, which LibAHTab hooks to hide our frame.
 ah:SetDisplayMode({ "BrowseResultsFrame" })
 check(not Tab.frame:IsShown(), "Blizzard's own tab hides ours")
-check(small:IsShown(), "  and the small button shows again")
 check(not tabButton._selected, "  our tab is deselected")
 
 -- A reload during the next scan's save (Codex on #27): the logout finishes

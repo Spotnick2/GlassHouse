@@ -10,8 +10,8 @@ the auction house pays more for.
 ## What it does
 
 ### A full scan in one click
-Open the auction house and click **Full scan**, beside your gold at the bottom of the window, or
-**Scan auction house** in the **Glass House** tab (`/gh scan` works too). The scan reads every
+Open the auction house, go to its **Glass House** tab and click **Scan auction house** (`/gh scan`
+works too). The scan reads every
 auction in about a minute without freezing the game, and keeps each item's lowest price per item.
 Weapons and armor also keep a price for each variant ("of the Bear").
 
