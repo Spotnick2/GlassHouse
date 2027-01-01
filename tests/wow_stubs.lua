@@ -36,10 +36,6 @@ function UnitGUID(unit) if unit == "npc" then return WoW.npcGUID end end
 C_GameRules = { IsGameRuleActive = function(id) return WoW.rules[id] end }
 Enum = { GameRule = { HardcoreRuleset = 10, RPRuleset = 214, PvPRuleset = 213 }, TooltipDataType = { Item = 0 } }
 
--- Server time (dump: GetServerTime) moves with time().
-function GetServerTime() return time() end
--- WowTestKit #142: the date global (Forever's os.date), on the kit's clock.
-function date(fmt, t) return os.date(fmt, t or time()) end
 -- debugprofilestop: each read is WoW.profileStep ms later (0.01: a 2 ms budget is 200 reads).
 WoW.profileMs, WoW.profileStep = 0, 0.01
 function debugprofilestop() WoW.profileMs = WoW.profileMs + WoW.profileStep; return WoW.profileMs end
@@ -168,60 +164,6 @@ function WoW.auctionHouse()
     function ah:SetDisplayMode(mode) self.displayMode = mode end
     function ah:SetTitle(title) self.title = title end
     return ah
-end
-
--- WowTestKit #145: on the client, SetOwner drops the tooltip's points unless
--- the anchor is ANCHOR_PRESERVE (a preview anchored before it never showed in
--- game, GlassHouse#28); the kit keeps them.
-do
-    local kitSetOwner = WoW.Methods.SetOwner
-    WoW.Methods.SetOwner = function(tt, owner, anchor, ...)
-        kitSetOwner(tt, owner, anchor, ...)
-        if anchor ~= "ANCHOR_PRESERVE" then WoW.Methods.ClearAllPoints(tt) end
-    end
-end
-
--- WowTestKit #146: a tooltip's lines as the client's font strings, and
--- OnTooltipCleared. A named tooltip's line n is the font string
--- <name>TextLeft<n> (GameTooltipTemplate makes them; Blizzard's code reads them
--- by that name), the first in GameTooltipHeaderText, the others in
--- GameTooltipText. The next content reuses them with whatever font they were
--- given: whether the client's AddLine resets it is unmeasured, and the stub
--- keeps it, the worse case. ClearLines and SetOwner fire OnTooltipCleared, as
--- the client does before new content (GameTooltip.xml clears its money frames
--- there; read, not measured). CreateFont makes a font object; GameTooltipText
--- and GameTooltipHeaderText are FrameXML's (12 and 14 here).
-local function fontObject(name, size)
-    local f = { _font = { "Fonts\\FRIZQT__.TTF", size, "" } }
-    function f:SetFont(file, sz, flags) self._font = { file, sz, flags }; return true end
-    function f:GetFont() return self._font[1], self._font[2], self._font[3] end
-    function f:GetName() return name end
-    if name then _G[name] = f end
-    return f
-end
-function CreateFont(name) return fontObject(name, 12) end
-GameTooltipText = fontObject("GameTooltipText", 12)
-GameTooltipHeaderText = fontObject("GameTooltipHeaderText", 14)
-do
-    local M = WoW.Methods
-    local kitAddLine, kitAddDoubleLine, kitClearLines, setOwner = M.AddLine, M.AddDoubleLine, M.ClearLines, M.SetOwner
-    local function lineFont(tt)
-        local name = tt:GetName()
-        if not name then return end
-        local n = M.NumLines(tt)
-        local key = name .. "TextLeft" .. n
-        if rawget(_G, key) == nil then
-            tt:CreateFontString(key, "ARTWORK"):SetFontObject(n == 1 and GameTooltipHeaderText or GameTooltipText)
-        end
-    end
-    local function cleared(tt)
-        local fn = tt._scripts and tt._scripts.OnTooltipCleared
-        if fn then fn(tt) end
-    end
-    M.AddLine = function(tt, ...) kitAddLine(tt, ...); lineFont(tt) end
-    M.AddDoubleLine = function(tt, ...) kitAddDoubleLine(tt, ...); lineFont(tt) end
-    M.ClearLines = function(tt) kitClearLines(tt); cleared(tt) end
-    M.SetOwner = function(tt, ...) setOwner(tt, ...); cleared(tt) end
 end
 
 -- Large numbers with the client's separator (Blizzard_SharedXML/FormattingUtil.lua:41,
